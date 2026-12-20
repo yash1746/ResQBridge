@@ -146,43 +146,70 @@ class AuthRepository(
     }
 
     /**
-     * Checks whether a Google-authenticated user already exists with a complete profile.
-     * Existing complete users are signed straight in; new or incomplete Google users
-     * are routed to the profile completion form before entering the app.
+     * Checks whether a Firebase-authenticated Google user already has a complete profile
+     * for this exact Firebase UID. If Firebase reports isNewUser == true (for example after
+     * deleting and recreating the account in Firebase Console) or no profile matches the
+     * current UID, any stale local profile row for that email is removed and the user is
+     * prompted to enter their details again. Event/incident history stays untouched.
      */
     suspend fun evaluateGoogleUser(
         email: String,
         fullName: String,
-        providerUid: String
+        providerUid: String,
+        isNewUser: Boolean = false
     ): GoogleSignInOutcome = withContext(Dispatchers.IO) {
         val normalizedEmail = email.trim().lowercase(Locale.US)
         if (normalizedEmail.isBlank()) {
             return@withContext GoogleSignInOutcome.Error("Google account did not provide a valid email address.")
         }
+        val cleanUid = providerUid.trim()
+        val expectedUserId = if (cleanUid.isNotBlank()) {
+            "USR-G-${cleanUid.take(24)}"
+        } else {
+            return@withContext GoogleSignInOutcome.NeedsProfileCompletion(
+                email = normalizedEmail,
+                suggestedName = fullName.trim().ifBlank { normalizedEmail.substringBefore('@') },
+                providerUid = "",
+                existingUserId = null
+            )
+        }
         val suggestedName = fullName.trim().ifBlank { normalizedEmail.substringBefore('@') }
-        val existing = userDao.getByEmail(normalizedEmail)
 
-        if (existing != null) {
-            val isComplete = existing.fullName.isNotBlank() &&
-                existing.age in 13..120 &&
-                existing.phone.trim().length >= 7
+        if (isNewUser) {
+            userDao.deleteStaleByEmail(normalizedEmail, expectedUserId)
+            userDao.getById(expectedUserId)?.let { userDao.delete(it) }
+            return@withContext GoogleSignInOutcome.NeedsProfileCompletion(
+                email = normalizedEmail,
+                suggestedName = suggestedName,
+                providerUid = cleanUid,
+                existingUserId = null
+            )
+        }
+
+        val existingByUid = userDao.getById(expectedUserId)
+        if (existingByUid != null) {
+            val isComplete = existingByUid.fullName.isNotBlank() &&
+                existingByUid.age in 13..120 &&
+                existingByUid.phone.trim().length >= 7
             return@withContext if (isComplete) {
-                preferences.setActiveUserId(existing.userId)
-                GoogleSignInOutcome.ExistingUser(existing)
+                preferences.setActiveUserId(existingByUid.userId)
+                GoogleSignInOutcome.ExistingUser(existingByUid)
             } else {
                 GoogleSignInOutcome.NeedsProfileCompletion(
                     email = normalizedEmail,
-                    suggestedName = existing.fullName.ifBlank { suggestedName },
-                    providerUid = providerUid.trim(),
-                    existingUserId = existing.userId
+                    suggestedName = existingByUid.fullName.ifBlank { suggestedName },
+                    providerUid = cleanUid,
+                    existingUserId = existingByUid.userId
                 )
             }
         }
 
+        // Different Firebase UID with same email => previous Firebase account was deleted
+        userDao.deleteStaleByEmail(normalizedEmail, expectedUserId)
         GoogleSignInOutcome.NeedsProfileCompletion(
             email = normalizedEmail,
             suggestedName = suggestedName,
-            providerUid = providerUid.trim(),
+            providerUid = cleanUid,
             existingUserId = null
         )
     }
@@ -216,7 +243,14 @@ class AuthRepository(
             return@withContext AuthResult.Error("Please enter a valid phone number.")
         }
 
-        val existing = existingUserId?.let { userDao.getById(it) } ?: userDao.getByEmail(normalizedEmail)
+        val cleanUid = providerUid.trim()
+        val resolvedNewId = if (cleanUid.isNotBlank()) {
+            "USR-G-${cleanUid.take(24)}"
+        } else {
+            "USR-G-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}"
+        }
+
+        val existing = existingUserId?.let { userDao.getById(it) }
         val user = if (existing != null) {
             existing.copy(
                 fullName = fullName.trim(),
@@ -224,14 +258,10 @@ class AuthRepository(
                 phone = phone.trim()
             ).also { userDao.update(it) }
         } else {
-            val cleanUid = providerUid.trim()
-            val userId = if (cleanUid.isNotBlank()) {
-                "USR-G-${cleanUid.take(24)}"
-            } else {
-                "USR-G-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}"
-            }
+            userDao.deleteStaleByEmail(normalizedEmail, resolvedNewId)
+            userDao.getById(resolvedNewId)?.let { userDao.delete(it) }
             UserEntity(
-                userId = userId,
+                userId = resolvedNewId,
                 fullName = fullName.trim(),
                 age = age,
                 phone = phone.trim(),

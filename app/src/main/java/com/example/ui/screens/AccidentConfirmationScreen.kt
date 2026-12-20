@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.ConfirmationStatus
 import com.example.domain.model.PendingAccidentAlert
 import com.example.ui.components.SeverityBadge
+import com.example.ui.i18n.LocalScreenStrings
 import com.example.ui.theme.ResQTheme
 import com.example.ui.theme.TelemetryTextStyle
 import kotlinx.coroutines.delay
@@ -58,6 +59,7 @@ fun AccidentConfirmationScreen(
     BackHandler(enabled = true) { /* Requires explicit I'm Safe or Help response */ }
 
     val safety = ResQTheme.safetyColors
+    val s = LocalScreenStrings.current
     var remainingSeconds by remember(alert.eventId) { mutableIntStateOf(alert.timeoutSeconds.coerceAtLeast(10)) }
     var notes by remember(alert.eventId) { mutableStateOf("") }
     var hazard by remember(alert.eventId) { mutableStateOf("") }
@@ -180,7 +182,7 @@ fun AccidentConfirmationScreen(
                 OutlinedTextField(
                     value = hazard,
                     onValueChange = { hazard = it },
-                    label = { Text("Hazard info (optional)") },
+                    label = { Text(s.hazardOptional) },
                     placeholder = { Text("e.g. Fuel leak, traffic hazard") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -189,7 +191,7 @@ fun AccidentConfirmationScreen(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Additional details (optional)") },
+                    label = { Text(s.notesOptional) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -212,7 +214,7 @@ fun AccidentConfirmationScreen(
                 ) {
                     Icon(Icons.Rounded.Emergency, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("I Need Emergency Assistance")
+                    Text(s.needEmergencyAssistance)
                 }
 
                 OutlinedButton(
@@ -229,7 +231,7 @@ fun AccidentConfirmationScreen(
                 ) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = safety.safe, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("I'm Safe")
+                    Text(s.imSafe)
                 }
             }
         }

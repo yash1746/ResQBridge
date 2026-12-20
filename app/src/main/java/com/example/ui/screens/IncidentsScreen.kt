@@ -41,6 +41,7 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.SeverityBadge
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.components.formatTimestamp
+import com.example.ui.i18n.LocalScreenStrings
 
 private enum class IncidentFilter(val label: String) {
     ALL("All"),
@@ -55,6 +56,7 @@ fun IncidentsScreen(
     onOpenIncident: (String) -> Unit
 ) {
     var selectedFilter by remember { mutableStateOf(IncidentFilter.ALL) }
+    val s = LocalScreenStrings.current
 
     val filtered = remember(incidents, selectedFilter) {
         when (selectedFilter) {
@@ -76,12 +78,12 @@ fun IncidentsScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Incident History",
+                        text = s.incidentsTitle,
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Tap any incident to inspect tracking status, sensor evidence, and JSON packet.",
+                        text = s.incidentsSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -92,10 +94,16 @@ fun IncidentsScreen(
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(IncidentFilter.entries) { filter ->
+                        val chipLabel = when (filter) {
+                            IncidentFilter.ALL -> s.filterAll
+                            IncidentFilter.PENDING_SYNC -> s.filterPendingSync
+                            IncidentFilter.MANUAL_SOS -> s.filterManualSos
+                            IncidentFilter.SAFE_DISMISSED -> s.filterSafe
+                        }
                         FilterChip(
                             selected = selectedFilter == filter,
                             onClick = { selectedFilter = filter },
-                            label = { Text(filter.label) },
+                            label = { Text(chipLabel) },
                             modifier = Modifier.testTag("incident_filter_${filter.name.lowercase()}")
                         )
                     }
@@ -106,8 +114,8 @@ fun IncidentsScreen(
                 item {
                     EmptyStateCard(
                         icon = Icons.Outlined.History,
-                        title = "No matching incidents",
-                        message = "Detected events and Manual SOS triggers stored on this device will appear here."
+                        title = s.noMatchingIncidents,
+                        message = s.noMatchingIncidentsDesc
                     )
                 }
             } else {

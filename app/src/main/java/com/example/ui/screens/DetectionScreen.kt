@@ -55,6 +55,7 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SeverityBadge
 import com.example.ui.components.formatShortTime
+import com.example.ui.i18n.LocalScreenStrings
 import com.example.ui.theme.ResQTheme
 import com.example.ui.theme.TelemetryTextStyle
 import java.util.Locale
@@ -71,6 +72,7 @@ fun DetectionScreen(
     val eval = monitoringState.latestEvaluation
     val thresholds = monitoringState.thresholds
     val safety = ResQTheme.safetyColors
+    val s = LocalScreenStrings.current
 
     var showThresholdEditor by remember { mutableStateOf(false) }
 
@@ -106,12 +108,12 @@ fun DetectionScreen(
                 ) {
                     Column {
                         Text(
-                            text = "Detection Console",
+                            text = s.detectionTitle,
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "Rule-based thresholds • Zero ML models",
+                            text = s.detectionSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -137,7 +139,7 @@ fun DetectionScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.size(4.dp))
-                        Text(if (monitoringState.isMonitoringActive) "Stop" else "Start")
+                        Text(if (monitoringState.isMonitoringActive) s.stop else s.startMonitoring)
                     }
                 }
             }
@@ -187,7 +189,7 @@ fun DetectionScreen(
                             }
                         }
                         Text(
-                            text = "Reliable streams: ${reading.reliableStreamCount}/3 • Cooldown: ${if (eval.inCooldown) "${eval.cooldownRemainingSeconds}s" else "Ready"}",
+                            text = "${reading.reliableStreamCount}/3 • ${if (eval.inCooldown) "${eval.cooldownRemainingSeconds}s" else s.ready}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -222,7 +224,7 @@ fun DetectionScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = "Accelerometer (Smoothed)",
+                                    text = s.accelSmoothed,
                                     style = MaterialTheme.typography.titleSmall
                                 )
                             }
@@ -310,7 +312,7 @@ fun DetectionScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = "Gyroscope (Smoothed)",
+                                    text = s.gyroSmoothed,
                                     style = MaterialTheme.typography.titleSmall
                                 )
                             }
@@ -388,7 +390,7 @@ fun DetectionScreen(
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
-                                Text("GPS Telemetry", style = MaterialTheme.typography.titleSmall)
+                                Text(s.gpsTelemetry, style = MaterialTheme.typography.titleSmall)
                             }
                             Text(
                                 text = reading.gps.availability.label,
@@ -400,12 +402,12 @@ fun DetectionScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Coordinates", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(s.coordinates, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 text = if (reading.gps.latitude != null && reading.gps.longitude != null) {
                                     String.format(Locale.US, "%.5f, %.5f", reading.gps.latitude, reading.gps.longitude)
                                 } else {
-                                    "Not Available"
+                                    s.unknown
                                 },
                                 style = TelemetryTextStyle.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize)
                             )
@@ -414,9 +416,9 @@ fun DetectionScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Speed / Drop (${thresholds.speedWindowSeconds}s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${s.speedDrop} (${thresholds.speedWindowSeconds}s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                text = "${reading.gps.speedKmh?.let { speedUnit.formatSpeed(it, 1) } ?: "Unknown"} / ${reading.speedDropKmhInWindow?.let { speedUnit.formatSpeed(it, 1) } ?: "Unknown"}",
+                                text = "${reading.gps.speedKmh?.let { speedUnit.formatSpeed(it, 1) } ?: s.unknown} / ${reading.speedDropKmhInWindow?.let { speedUnit.formatSpeed(it, 1) } ?: s.unknown}",
                                 style = TelemetryTextStyle.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize)
                             )
                         }
@@ -424,9 +426,9 @@ fun DetectionScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Accuracy", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(s.accuracy, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                text = reading.gps.accuracyMeters?.let { String.format(Locale.US, "±%.0f m", it) } ?: "Unknown",
+                                text = reading.gps.accuracyMeters?.let { String.format(Locale.US, "±%.0f m", it) } ?: s.unknown,
                                 style = TelemetryTextStyle.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize)
                             )
                         }
@@ -456,9 +458,9 @@ fun DetectionScreen(
                             ) {
                                 Icon(Icons.Outlined.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Column {
-                                    Text("Experimental Thresholds", style = MaterialTheme.typography.titleSmall)
+                                    Text(s.experimentalThresholds, style = MaterialTheme.typography.titleSmall)
                                     Text(
-                                        "Initial test values, not universally validated",
+                                        s.experimentalThresholdsSub,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -468,7 +470,7 @@ fun DetectionScreen(
                                 onClick = { showThresholdEditor = !showThresholdEditor },
                                 modifier = Modifier.testTag("toggle_threshold_editor_button")
                             ) {
-                                Text(if (showThresholdEditor) "Hide" else "Edit")
+                                Text(if (showThresholdEditor) s.hide else s.edit)
                             }
                         }
 
@@ -548,7 +550,7 @@ fun DetectionScreen(
                                     },
                                     modifier = Modifier.testTag("save_thresholds_button")
                                 ) {
-                                    Text("Save Thresholds")
+                                    Text(s.saveThresholds)
                                 }
                             }
                         }
@@ -559,8 +561,8 @@ fun DetectionScreen(
             // Recent Debug Sensor History
             item {
                 SectionHeader(
-                    title = "Recent Sensor Log (Debug Buffer)",
-                    subtitle = "Latest ${monitoringState.debugHistory.size} preprocessed samples"
+                    title = s.sensorLogTitle,
+                    subtitle = "${monitoringState.debugHistory.size}"
                 )
             }
 
@@ -568,8 +570,8 @@ fun DetectionScreen(
                 item {
                     EmptyStateCard(
                         icon = Icons.Outlined.Sensors,
-                        title = "No samples captured yet",
-                        message = "Start monitoring to stream and inspect filtered accelerometer, gyroscope, and rule events."
+                        title = s.noSamplesTitle,
+                        message = s.noSamplesDesc
                     )
                 }
             } else {

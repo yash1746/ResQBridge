@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -104,6 +105,19 @@ class ResQViewModel(
 
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val savedId = authRepository.activeUserId.firstOrNull()
+            if (!savedId.isNullOrBlank()) {
+                val valid = GoogleAuthHelper.verifyActiveSession(appContext)
+                if (!valid) {
+                    monitoringRuntime.stopMonitoring()
+                    authRepository.logout()
+                }
+            }
+        }
+    }
 
     fun clearAuthError() {
         _authUiState.update { it.copy(errorMessage = null) }
@@ -189,7 +203,8 @@ class ResQViewModel(
                             val outcome = authRepository.evaluateGoogleUser(
                                 email = googleResult.email,
                                 fullName = googleResult.displayName,
-                                providerUid = googleResult.uid
+                                providerUid = googleResult.uid,
+                                isNewUser = googleResult.isNewUser
                             )
                         ) {
                             is GoogleSignInOutcome.ExistingUser -> {

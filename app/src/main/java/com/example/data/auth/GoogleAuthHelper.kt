@@ -18,6 +18,8 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -35,7 +37,8 @@ sealed interface GoogleAuthResult {
         val email: String,
         val displayName: String,
         val idToken: String,
-        val viaFirebase: Boolean
+        val viaFirebase: Boolean,
+        val isNewUser: Boolean = false
     ) : GoogleAuthResult
 
     data object Cancelled : GoogleAuthResult
@@ -130,7 +133,7 @@ object GoogleAuthHelper {
 
         if (FirebaseApp.getApps(activity).isNotEmpty()) {
             return try {
-                val firebaseUser = signInToFirebase(idToken)
+                val (firebaseUser, isNewUser) = signInToFirebase(idToken)
                 val email = firebaseUser?.email?.trim()?.takeIf { it.isNotBlank() } ?: fallbackEmail
                 if (email.isBlank()) {
                     return GoogleAuthResult.Error("Google account did not return an email address.")
@@ -143,7 +146,8 @@ object GoogleAuthHelper {
                     email = email,
                     displayName = name,
                     idToken = idToken,
-                    viaFirebase = true
+                    viaFirebase = true,
+                    isNewUser = isNewUser
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -181,13 +185,53 @@ object GoogleAuthHelper {
         }
     }
 
+    /**
+     * Checks whether the cached Firebase user still exists remotely.
+     * Returns false when the user is signed out or was deleted/disabled in Firebase Console.
+     * Returns true on transient offline errors so the app remains usable without connectivity.
+     */
+    suspend fun verifyActiveSession(context: Context): Boolean {
+        if (FirebaseApp.getApps(context).isEmpty()) return false
+        val user = Firebase.auth.currentUser ?: return false
+        return try {
+            reloadUser(user)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthInvalidUserException) {
+            Log.w(TAG, "Firebase account was deleted or disabled; signing out.", e)
+            signOut(context)
+            false
+        } catch (e: FirebaseAuthInvalidCredentialsException) {
+            Log.w(TAG, "Firebase session credentials invalidated; signing out.", e)
+            signOut(context)
+            false
+        } catch (e: Exception) {
+            // Network/offline failure should not forcibly log out a valid cached driver session
+            Log.w(TAG, "Could not reload Firebase user (likely offline): ${e.message}")
+            true
+        }
+    }
+
+    private suspend fun reloadUser(user: com.google.firebase.auth.FirebaseUser) =
+        suspendCancellableCoroutine<Unit> { cont ->
+            user.reload()
+                .addOnSuccessListener {
+                    if (cont.isActive) cont.resume(Unit)
+                }
+                .addOnFailureListener { error ->
+                    if (cont.isActive) cont.resumeWithException(error)
+                }
+        }
+
     private suspend fun signInToFirebase(idToken: String) =
         suspendCancellableCoroutine { cont ->
             val authCredential = GoogleAuthProvider.getCredential(idToken, null)
             Firebase.auth
                 .signInWithCredential(authCredential)
                 .addOnSuccessListener { result ->
-                    if (cont.isActive) cont.resume(result.user)
+                    val isNew = result.additionalUserInfo?.isNewUser == true
+                    if (cont.isActive) cont.resume(Pair(result.user, isNew))
                 }
                 .addOnFailureListener { error ->
                     if (cont.isActive) cont.resumeWithException(error)

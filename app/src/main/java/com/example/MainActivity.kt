@@ -17,6 +17,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.ThemeMode
 import com.example.service.NotificationHelper
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.i18n.LocalScreenStrings
+import com.example.ui.i18n.screenStringsFor
 import com.example.ui.i18n.stringsFor
 import com.example.ui.navigation.ResQAppShell
 import com.example.ui.theme.ResQBridgeTheme
@@ -58,7 +60,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            CompositionLocalProvider(LocalAppStrings provides stringsFor(appPrefs.language)) {
+            CompositionLocalProvider(
+                LocalAppStrings provides stringsFor(appPrefs.language),
+                LocalScreenStrings provides screenStringsFor(appPrefs.language)
+            ) {
                 ResQBridgeTheme(darkTheme = useDarkTheme) {
                     ResQAppShell(
                         viewModel = viewModel,

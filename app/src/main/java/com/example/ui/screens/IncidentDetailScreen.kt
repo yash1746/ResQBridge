@@ -46,6 +46,7 @@ import com.example.ui.components.IncidentLifecycleTimeline
 import com.example.ui.components.SeverityBadge
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.components.formatTimestamp
+import com.example.ui.i18n.LocalScreenStrings
 import com.example.ui.theme.TelemetryTextStyle
 
 @Composable
@@ -54,6 +55,7 @@ fun IncidentDetailScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val s = LocalScreenStrings.current
     var showJsonDialog by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -78,7 +80,7 @@ fun IncidentDetailScreen(
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                         }
                         Text(
-                            text = incident?.incidentId ?: "Incident Detail",
+                            text = incident?.incidentId ?: s.incidentDetailTitle,
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -109,7 +111,7 @@ fun IncidentDetailScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Incident record not found.",
+                            text = s.incidentNotFound,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(20.dp)
                         )
@@ -135,12 +137,12 @@ fun IncidentDetailScreen(
                                 SeverityBadge(incident.estimatedSeverity)
                                 SyncStatusBadge(incident.syncStatus)
                             }
-                            DetailRow("Detected At", formatTimestamp(incident.detectedAtMs))
-                            DetailRow("Source", sourceLabel)
-                            DetailRow("Occupant Confirmation", confirmLabel)
-                            DetailRow("Hazard Info", incident.hazardInfo)
+                            DetailRow(s.detectedAt, formatTimestamp(incident.detectedAtMs))
+                            DetailRow(s.source, sourceLabel)
+                            DetailRow(s.occupantConfirmation, confirmLabel)
+                            DetailRow(s.hazardInfo, incident.hazardInfo)
                             if (incident.userNotes.isNotBlank()) {
-                                DetailRow("Notes", incident.userNotes)
+                                DetailRow(s.notes, incident.userNotes)
                             }
                             Text(
                                 text = incident.severityRationale,
@@ -163,11 +165,11 @@ fun IncidentDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "Emergency Response Status",
+                                text = s.emergencyStatusTitle,
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "Responder details, hospital assignments, and arrival times are shown only when supplied by an actual backend.",
+                                text = s.emergencyStatusSub,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -191,13 +193,13 @@ fun IncidentDetailScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(text = "Incident Packet Evidence", style = MaterialTheme.typography.titleMedium)
-                            DetailRow("Triggered Conditions", incident.triggeredConditionsSummary)
-                            DetailRow("Sensors", incident.sensorSummary)
-                            DetailRow("GPS Location", incident.locationSummary)
-                            DetailRow("Vehicle", incident.vehicleSummary)
-                            DetailRow("Emergency Contact", incident.emergencyContactSummary)
-                            DetailRow("Device & Connectivity", incident.deviceConnectivitySummary)
+                            Text(text = s.evidenceTitle, style = MaterialTheme.typography.titleMedium)
+                            DetailRow(s.triggeredConditions, incident.triggeredConditionsSummary)
+                            DetailRow(s.sensors, incident.sensorSummary)
+                            DetailRow("GPS", incident.locationSummary)
+                            DetailRow(s.vehicle, incident.vehicleSummary)
+                            DetailRow(s.emergencyContact, incident.emergencyContactSummary)
+                            DetailRow(s.deviceConnectivity, incident.deviceConnectivitySummary)
                             OutlinedButton(
                                 onClick = { showJsonDialog = true },
                                 modifier = Modifier
@@ -206,7 +208,7 @@ fun IncidentDetailScreen(
                             ) {
                                 Icon(Icons.Outlined.Code, contentDescription = null)
                                 Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                                Text("View FastAPI-Ready JSON Packet")
+                                Text(s.viewJsonPacket)
                             }
                         }
                     }
@@ -220,7 +222,7 @@ fun IncidentDetailScreen(
     if (showJsonDialog && incident != null) {
         AlertDialog(
             onDismissRequest = { showJsonDialog = false },
-            title = { Text("Structured Incident Packet (JSON)") },
+            title = { Text("JSON") },
             text = {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -238,7 +240,7 @@ fun IncidentDetailScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showJsonDialog = false }) {
-                    Text("Close")
+                    Text(s.close)
                 }
             }
         )

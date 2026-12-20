@@ -70,6 +70,7 @@ import com.example.ui.components.SensorAvailabilityChip
 import com.example.ui.components.SeverityBadge
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.components.formatTimestamp
+import com.example.ui.i18n.LocalScreenStrings
 import com.example.ui.theme.ResQTheme
 
 @Composable
@@ -86,6 +87,7 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val safety = ResQTheme.safetyColors
+    val s = LocalScreenStrings.current
     var showSosDialog by remember { mutableStateOf(false) }
 
     val heroTint by animateColorAsState(
@@ -119,7 +121,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     BrandHeaderRow(
-                        subtitle = user?.fullName?.let { "Welcome, $it" } ?: "Safety Dashboard"
+                        subtitle = user?.fullName?.takeIf { it.isNotBlank() }?.let { "${s.welcomePrefix}, $it" } ?: s.safetyDashboard
                     )
                     if (pendingSyncCount > 0) {
                         Surface(
@@ -138,7 +140,7 @@ fun HomeScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "$pendingSyncCount queued",
+                                    text = "$pendingSyncCount ${s.queuedWord}",
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -199,7 +201,7 @@ fun HomeScreen(
                                     )
                                 }
                                 Text(
-                                    text = if (monitoringState.isMonitoringActive) "Monitoring Active" else "Monitoring Inactive",
+                                    text = if (monitoringState.isMonitoringActive) s.monitoringActive else s.monitoringInactive,
                                     style = MaterialTheme.typography.titleLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -210,9 +212,9 @@ fun HomeScreen(
                         Text(
                             text = monitoringState.statusMessage
                                 ?: if (monitoringState.isMonitoringActive) {
-                                    "Rule-based engine is evaluating smoothed sensor streams."
+                                    s.monitoringActiveDesc
                                 } else {
-                                    "Start monitoring to enable continuous accelerometer, gyroscope, and GPS rule evaluation."
+                                    s.monitoringInactiveDesc
                                 },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -246,7 +248,7 @@ fun HomeScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.size(6.dp))
-                                Text(if (monitoringState.isMonitoringActive) "Stop" else "Start Monitoring")
+                                Text(if (monitoringState.isMonitoringActive) s.stop else s.startMonitoring)
                             }
 
                             Button(
@@ -289,12 +291,12 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Manual SOS",
+                                text = s.manualSos,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = safety.onCriticalContainer
                             )
                             Text(
-                                text = "Works even when automatic monitoring is paused. Queues an immediate emergency incident packet.",
+                                text = s.manualSosDesc,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = safety.onCriticalContainer.copy(alpha = 0.85f)
                             )
@@ -330,8 +332,8 @@ fun HomeScreen(
             // Sensor Readiness Strip
             item {
                 SectionHeader(
-                    title = "Sensor Availability",
-                    subtitle = "Missing streams are never treated as proof of safety"
+                    title = s.sensorAvailability,
+                    subtitle = s.sensorAvailabilitySub
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -339,17 +341,17 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SensorAvailabilityChip(
-                        label = "Accel",
+                        label = s.accelLabel,
                         availability = monitoringState.hardwareStatus.accelerometer,
                         modifier = Modifier.weight(1f)
                     )
                     SensorAvailabilityChip(
-                        label = "Gyro",
+                        label = s.gyroLabel,
                         availability = monitoringState.hardwareStatus.gyroscope,
                         modifier = Modifier.weight(1f)
                     )
                     SensorAvailabilityChip(
-                        label = "GPS",
+                        label = s.gpsLabel,
                         availability = monitoringState.hardwareStatus.gps,
                         modifier = Modifier.weight(1f)
                     )
@@ -378,7 +380,7 @@ fun HomeScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Rule-Based Detection Engine",
+                                text = s.ruleEngineTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -394,7 +396,7 @@ fun HomeScreen(
 
             // Emergency Contact Card
             item {
-                SectionHeader(title = "Primary Emergency Contact")
+                SectionHeader(title = s.primaryContactTitle)
                 Spacer(modifier = Modifier.height(8.dp))
                 if (primaryContact != null) {
                     Card(
@@ -438,15 +440,15 @@ fun HomeScreen(
                 } else {
                     EmptyStateCard(
                         icon = Icons.Outlined.Call,
-                        title = "No emergency contact saved",
-                        message = "Add a trusted emergency contact in Profile so it is included in generated incident packets."
+                        title = s.noContactTitle,
+                        message = s.noContactDesc
                     )
                 }
             }
 
             // Latest Incident Summary
             item {
-                SectionHeader(title = "Latest Incident")
+                SectionHeader(title = s.latestIncidentTitle)
                 Spacer(modifier = Modifier.height(8.dp))
                 if (latestIncident != null) {
                     Card(
@@ -493,8 +495,8 @@ fun HomeScreen(
                 } else {
                     EmptyStateCard(
                         icon = Icons.Outlined.History,
-                        title = "No incidents recorded",
-                        message = "Automatic detections and Manual SOS packets will appear here with full rule evidence and sync status."
+                        title = s.noIncidentsTitle,
+                        message = s.noIncidentsDesc
                     )
                 }
             }

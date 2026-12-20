@@ -24,6 +24,12 @@ interface UserDao {
 
     @Update
     suspend fun update(user: UserEntity)
+
+    @Query("DELETE FROM users WHERE email = :email AND userId != :keepUserId")
+    suspend fun deleteStaleByEmail(email: String, keepUserId: String)
+
+    @Delete
+    suspend fun delete(user: UserEntity)
 }
 
 @Dao

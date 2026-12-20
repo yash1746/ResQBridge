@@ -192,8 +192,6 @@ fun ResQAppShell(
                 } else {
                     AuthScreen(
                         uiState = authUiState,
-                        onLogin = viewModel::login,
-                        onRegister = viewModel::register,
                         onGoogleSignIn = viewModel::signInWithGoogle,
                         onClearError = viewModel::clearAuthError
                     )

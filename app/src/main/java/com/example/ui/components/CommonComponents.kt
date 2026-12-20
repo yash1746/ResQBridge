@@ -57,6 +57,8 @@ import com.example.domain.model.ConfirmationStatus
 import com.example.domain.model.SensorAvailability
 import com.example.domain.model.SeverityLevel
 import com.example.domain.model.SyncStatus
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.i18n.LocalScreenStrings
 import com.example.ui.theme.ResQTheme
 import com.example.ui.theme.TelemetryTextStyle
 import java.text.SimpleDateFormat
@@ -470,6 +472,8 @@ fun ManualSosDialog(
     var notes by remember { mutableStateOf("") }
     var hazard by remember { mutableStateOf("") }
     val safety = ResQTheme.safetyColors
+    val s = LocalScreenStrings.current
+    val strings = LocalAppStrings.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -482,19 +486,19 @@ fun ManualSosDialog(
             )
         },
         title = {
-            Text(text = "Trigger Manual SOS?")
+            Text(text = s.manualSos)
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Creates an immediate Manual SOS incident packet with your profile, vehicle, and last available GPS/sensor snapshot. In Local-Only mode, it is queued on this device pending future backend sync.",
+                    text = s.manualSosDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = hazard,
                     onValueChange = { hazard = it },
-                    label = { Text("Hazard info (optional)") },
+                    label = { Text(s.hazardOptional) },
                     placeholder = { Text("e.g. Collision, smoke, blocked lane") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -502,7 +506,7 @@ fun ManualSosDialog(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Additional details (optional)") },
+                    label = { Text(s.notesOptional) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -517,12 +521,12 @@ fun ManualSosDialog(
                 ),
                 modifier = Modifier.testTag("confirm_manual_sos_button")
             ) {
-                Text("Create SOS Packet")
+                Text(s.createSosPacket)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(strings.cancel)
             }
         }
     )

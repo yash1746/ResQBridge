@@ -160,4 +160,57 @@ class GoogleAuthRepositoryTest {
         assertEquals(legacy.userId, (upgraded as AuthResult.Success).user.userId)
         assertEquals(34, upgraded.user.age)
     }
+
+    @Test
+    fun deletedAndRecreatedFirebaseAccountRepromptsForProfileDetails() = runBlocking {
+        // Initial account creation & completion
+        val first = repository.completeGoogleProfile(
+            email = "driver@example.com",
+            providerUid = "firebaseUidOld111",
+            existingUserId = null,
+            fullName = "Old Driver",
+            age = 31,
+            phone = "5551112222",
+            contactName = "",
+            contactRelation = "",
+            contactPhone = "",
+            vehicleMakeModel = "",
+            vehiclePlate = "",
+            vehicleColor = "",
+            vehicleType = "Car"
+        )
+        assertTrue(first is AuthResult.Success)
+        val oldUser = (first as AuthResult.Success).user
+        repository.logout()
+
+        // Simulate user deleted in Firebase Console and re-created (new UID, same email)
+        val afterDelete = repository.evaluateGoogleUser(
+            email = "driver@example.com",
+            fullName = "New Driver",
+            providerUid = "firebaseUidNew222",
+            isNewUser = true
+        )
+        assertTrue(afterDelete is GoogleSignInOutcome.NeedsProfileCompletion)
+        val pending = afterDelete as GoogleSignInOutcome.NeedsProfileCompletion
+        assertNull(pending.existingUserId)
+
+        // Saving the new profile succeeds cleanly without email UNIQUE conflict
+        val recreated = repository.completeGoogleProfile(
+            email = pending.email,
+            providerUid = pending.providerUid,
+            existingUserId = null,
+            fullName = "New Driver",
+            age = 26,
+            phone = "5559998888",
+            contactName = "",
+            contactRelation = "",
+            contactPhone = "",
+            vehicleMakeModel = "",
+            vehiclePlate = "",
+            vehicleColor = "",
+            vehicleType = "Car"
+        )
+        assertTrue(recreated is AuthResult.Success)
+        assertTrue((recreated as AuthResult.Success).user.userId != oldUser.userId)
+    }
 }
