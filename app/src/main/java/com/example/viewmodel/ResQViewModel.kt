@@ -1,0 +1,329 @@
+package com.example.viewmodel
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.ResQBridgeApp
+import com.example.data.local.EmergencyContactEntity
+import com.example.data.local.IncidentEntity
+import com.example.data.local.UserEntity
+import com.example.data.local.UserPreferences
+import com.example.data.local.VehicleEntity
+import com.example.data.repository.AuthRepository
+import com.example.data.repository.AuthResult
+import com.example.data.repository.IncidentRepository
+import com.example.domain.model.ConfirmationStatus
+import com.example.domain.model.DetectionThresholds
+import com.example.domain.model.PendingAccidentAlert
+import com.example.service.MonitoringRuntime
+import com.example.service.MonitoringState
+import com.example.service.NotificationHelper
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class AuthUiState(
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ResQViewModel(
+    private val appContext: Context,
+    private val authRepository: AuthRepository,
+    private val incidentRepository: IncidentRepository,
+    private val preferences: UserPreferences,
+    private val monitoringRuntime: MonitoringRuntime
+) : ViewModel() {
+
+    val activeUserId: StateFlow<String?> = authRepository.activeUserId
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val currentUser: StateFlow<UserEntity?> = activeUserId
+        .flatMapLatest { id -> if (id != null) authRepository.observeUser(id) else flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val contacts: StateFlow<List<EmergencyContactEntity>> = activeUserId
+        .flatMapLatest { id -> if (id != null) authRepository.observeContacts(id) else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vehicle: StateFlow<VehicleEntity?> = activeUserId
+        .flatMapLatest { id -> if (id != null) authRepository.observeVehicle(id) else flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val incidents: StateFlow<List<IncidentEntity>> = activeUserId
+        .flatMapLatest { id -> if (id != null) incidentRepository.observeForUser(id) else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val latestIncident: StateFlow<IncidentEntity?> = activeUserId
+        .flatMapLatest { id -> if (id != null) incidentRepository.observeLatestForUser(id) else flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val pendingSyncCount: StateFlow<Int> = activeUserId
+        .flatMapLatest { id -> if (id != null) incidentRepository.observePendingSyncCount(id) else flowOf(0) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val futureFastApiUrl: StateFlow<String> = preferences.futureFastApiBaseUrl
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    val monitoringState: StateFlow<MonitoringState> = monitoringRuntime.state
+    val pendingAlert: StateFlow<PendingAccidentAlert?> = monitoringRuntime.pendingAlert
+
+    private val _authUiState = MutableStateFlow(AuthUiState())
+    val authUiState: StateFlow<AuthUiState> = _authUiState.asStateFlow()
+
+    private val _feedbackMessage = MutableStateFlow<String?>(null)
+    val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    fun clearAuthError() {
+        _authUiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun clearFeedback() {
+        _feedbackMessage.value = null
+    }
+
+    fun postFeedback(message: String) {
+        _feedbackMessage.value = message
+    }
+
+    fun login(email: String, password: String) {
+        viewModelScope.launch {
+            _authUiState.value = AuthUiState(isLoading = true)
+            when (val result = authRepository.login(email, password)) {
+                is AuthResult.Success -> {
+                    _authUiState.value = AuthUiState(isLoading = false)
+                }
+                is AuthResult.Error -> {
+                    _authUiState.value = AuthUiState(isLoading = false, errorMessage = result.message)
+                }
+            }
+        }
+    }
+
+    fun register(
+        fullName: String,
+        ageText: String,
+        phone: String,
+        email: String,
+        password: String,
+        contactName: String,
+        contactRelation: String,
+        contactPhone: String,
+        vehicleMakeModel: String,
+        vehiclePlate: String,
+        vehicleColor: String,
+        vehicleType: String
+    ) {
+        viewModelScope.launch {
+            val age = ageText.toIntOrNull()
+            if (age == null) {
+                _authUiState.value = AuthUiState(errorMessage = "Enter a valid numeric age.")
+                return@launch
+            }
+            _authUiState.value = AuthUiState(isLoading = true)
+            when (
+                val result = authRepository.register(
+                    fullName = fullName,
+                    age = age,
+                    phone = phone,
+                    email = email,
+                    password = password,
+                    contactName = contactName,
+                    contactRelation = contactRelation,
+                    contactPhone = contactPhone,
+                    vehicleMakeModel = vehicleMakeModel,
+                    vehiclePlate = vehiclePlate,
+                    vehicleColor = vehicleColor,
+                    vehicleType = vehicleType
+                )
+            ) {
+                is AuthResult.Success -> {
+                    _authUiState.value = AuthUiState(isLoading = false)
+                    _feedbackMessage.value = "Account created locally on this device."
+                }
+                is AuthResult.Error -> {
+                    _authUiState.value = AuthUiState(isLoading = false, errorMessage = result.message)
+                }
+            }
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            monitoringRuntime.stopMonitoring()
+            authRepository.logout()
+        }
+    }
+
+    fun refreshHardwareStatus() {
+        monitoringRuntime.refreshHardwareStatus()
+    }
+
+    fun toggleMonitoring(enable: Boolean, hasLocationPermission: Boolean) {
+        if (enable) {
+            monitoringRuntime.startMonitoring(useForegroundService = hasLocationPermission)
+        } else {
+            monitoringRuntime.stopMonitoring()
+        }
+    }
+
+    fun saveThresholds(thresholds: DetectionThresholds) {
+        viewModelScope.launch {
+            preferences.saveThresholds(thresholds)
+            _feedbackMessage.value = "Detection thresholds saved."
+        }
+    }
+
+    fun resetThresholds() {
+        viewModelScope.launch {
+            preferences.resetThresholds()
+            _feedbackMessage.value = "Thresholds reset to initial experimental defaults."
+        }
+    }
+
+    fun updateProfile(fullName: String, ageText: String, phone: String) {
+        val user = currentUser.value ?: return
+        val age = ageText.toIntOrNull() ?: user.age
+        viewModelScope.launch {
+            authRepository.updateProfile(user, fullName, age, phone)
+            _feedbackMessage.value = "Profile updated."
+        }
+    }
+
+    fun saveEmergencyContact(
+        existingId: String?,
+        name: String,
+        relationship: String,
+        phone: String,
+        isPrimary: Boolean
+    ) {
+        val userId = activeUserId.value ?: return
+        if (name.isBlank() || phone.isBlank()) {
+            _feedbackMessage.value = "Contact name and phone number are required."
+            return
+        }
+        viewModelScope.launch {
+            authRepository.saveEmergencyContact(userId, existingId, name, relationship, phone, isPrimary)
+            _feedbackMessage.value = "Emergency contact saved."
+        }
+    }
+
+    fun deleteEmergencyContact(contact: EmergencyContactEntity) {
+        viewModelScope.launch {
+            authRepository.deleteEmergencyContact(contact)
+            _feedbackMessage.value = "Emergency contact removed."
+        }
+    }
+
+    fun saveVehicle(
+        makeModel: String,
+        plateNumber: String,
+        color: String,
+        vehicleType: String
+    ) {
+        val userId = activeUserId.value ?: return
+        viewModelScope.launch {
+            authRepository.saveVehicle(
+                userId = userId,
+                existingId = vehicle.value?.vehicleId,
+                makeModel = makeModel,
+                plateNumber = plateNumber,
+                color = color,
+                vehicleType = vehicleType
+            )
+            _feedbackMessage.value = "Vehicle information saved."
+        }
+    }
+
+    fun saveFutureFastApiUrl(url: String) {
+        viewModelScope.launch {
+            preferences.setFutureFastApiBaseUrl(url)
+            _feedbackMessage.value = "Future FastAPI base URL saved (local-only mode remains active)."
+        }
+    }
+
+    fun triggerManualSos(
+        userNotes: String,
+        hazardInfo: String,
+        onCreated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val snapshot = monitoringRuntime.readBestAvailableSnapshot()
+            val saved = incidentRepository.triggerManualSos(
+                reading = snapshot,
+                userNotes = userNotes,
+                hazardInfo = hazardInfo
+            )
+            if (saved != null) {
+                NotificationHelper.showIncidentSavedNotification(
+                    context = appContext,
+                    incidentId = saved.incidentId,
+                    title = "Manual SOS Queued Locally",
+                    message = "Incident ${saved.incidentId} saved on device — pending backend sync."
+                )
+                _feedbackMessage.value = "Manual SOS stored locally (${saved.incidentId})."
+                onCreated(saved.incidentId)
+            }
+        }
+    }
+
+    fun resolveConfirmationAlert(
+        alert: PendingAccidentAlert,
+        status: ConfirmationStatus,
+        userNotes: String,
+        hazardInfo: String,
+        onSaved: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            monitoringRuntime.clearPendingAlert()
+            val saved = incidentRepository.recordAutoDetectedIncident(
+                eventId = alert.eventId,
+                detectedAtMs = alert.detectedAtMs,
+                reading = alert.reading,
+                evaluation = alert.evaluation,
+                severity = alert.severity,
+                confirmationStatus = status,
+                userNotes = userNotes,
+                hazardInfo = hazardInfo
+            )
+            if (saved != null) {
+                val title = if (status == ConfirmationStatus.SAFE) {
+                    "Marked Safe — Recorded Locally"
+                } else {
+                    "Incident Queued Locally (${saved.incidentId})"
+                }
+                val msg = if (status == ConfirmationStatus.SAFE) {
+                    "Event ${saved.incidentId} dismissed safe and logged in history."
+                } else {
+                    "Stored locally — pending backend sync (no FastAPI server connected)."
+                }
+                NotificationHelper.showIncidentSavedNotification(appContext, saved.incidentId, title, msg)
+                onSaved(saved.incidentId)
+            }
+        }
+    }
+
+    fun observeIncidentById(incidentId: String) = incidentRepository.observeById(incidentId)
+
+    class Factory(private val app: ResQBridgeApp) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return ResQViewModel(
+                appContext = app.applicationContext,
+                authRepository = app.authRepository,
+                incidentRepository = app.incidentRepository,
+                preferences = app.preferences,
+                monitoringRuntime = app.monitoringRuntime
+            ) as T
+        }
+    }
+}

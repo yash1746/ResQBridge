@@ -1,0 +1,310 @@
+package com.example.data.repository
+
+import android.content.Context
+import com.example.data.local.EmergencyContactDao
+import com.example.data.local.EmergencyContactEntity
+import com.example.data.local.IncidentDao
+import com.example.data.local.IncidentEntity
+import com.example.data.local.PasswordHasher
+import com.example.data.local.UserDao
+import com.example.data.local.UserEntity
+import com.example.data.local.UserPreferences
+import com.example.data.local.VehicleDao
+import com.example.data.local.VehicleEntity
+import com.example.data.sync.IncidentSyncGateway
+import com.example.domain.detection.IncidentPacketBuilder
+import com.example.domain.model.ConfirmationStatus
+import com.example.domain.model.DetectionEvaluation
+import com.example.domain.model.DetectionSource
+import com.example.domain.model.PreprocessedReading
+import com.example.domain.model.ResponseStatus
+import com.example.domain.model.SeverityEstimate
+import com.example.domain.model.SeverityLevel
+import com.example.domain.model.SyncStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.UUID
+
+sealed interface AuthResult {
+    data class Success(val user: UserEntity) : AuthResult
+    data class Error(val message: String) : AuthResult
+}
+
+class AuthRepository(
+    private val userDao: UserDao,
+    private val contactDao: EmergencyContactDao,
+    private val vehicleDao: VehicleDao,
+    private val preferences: UserPreferences
+) {
+    val activeUserId: Flow<String?> = preferences.activeUserId
+
+    fun observeUser(userId: String): Flow<UserEntity?> = userDao.observeById(userId)
+
+    fun observeContacts(userId: String): Flow<List<EmergencyContactEntity>> =
+        contactDao.observeForUser(userId)
+
+    fun observeVehicle(userId: String): Flow<VehicleEntity?> =
+        vehicleDao.observeForUser(userId)
+
+    suspend fun register(
+        fullName: String,
+        age: Int,
+        phone: String,
+        email: String,
+        password: String,
+        contactName: String,
+        contactRelation: String,
+        contactPhone: String,
+        vehicleMakeModel: String,
+        vehiclePlate: String,
+        vehicleColor: String,
+        vehicleType: String
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val normalizedEmail = email.trim().lowercase(Locale.US)
+        if (fullName.isBlank() || normalizedEmail.isBlank() || password.length < 6) {
+            return@withContext AuthResult.Error("Please enter your name, valid email, and a password of at least 6 characters.")
+        }
+        if (age !in 13..120) {
+            return@withContext AuthResult.Error("Please enter a valid age between 13 and 120.")
+        }
+        if (phone.trim().length < 7) {
+            return@withContext AuthResult.Error("Please enter a valid phone number.")
+        }
+        val existing = userDao.getByEmail(normalizedEmail)
+        if (existing != null) {
+            return@withContext AuthResult.Error("An account with this email already exists on this device.")
+        }
+
+        val userId = "USR-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}"
+        val salt = PasswordHasher.generateSalt()
+        val hash = PasswordHasher.hashPassword(password, salt)
+
+        val user = UserEntity(
+            userId = userId,
+            fullName = fullName.trim(),
+            age = age,
+            phone = phone.trim(),
+            email = normalizedEmail,
+            passwordHash = hash,
+            passwordSalt = salt
+        )
+        userDao.insert(user)
+
+        if (contactName.isNotBlank() && contactPhone.isNotBlank()) {
+            contactDao.upsert(
+                EmergencyContactEntity(
+                    contactId = "CNT-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}",
+                    userId = userId,
+                    name = contactName.trim(),
+                    relationship = contactRelation.trim().ifBlank { "Emergency Contact" },
+                    phone = contactPhone.trim(),
+                    isPrimary = true
+                )
+            )
+        }
+
+        if (vehicleMakeModel.isNotBlank() || vehiclePlate.isNotBlank()) {
+            vehicleDao.upsert(
+                VehicleEntity(
+                    vehicleId = "VEH-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}",
+                    userId = userId,
+                    makeModel = vehicleMakeModel.trim().ifBlank { "Unspecified Vehicle" },
+                    plateNumber = vehiclePlate.trim().uppercase(Locale.US),
+                    color = vehicleColor.trim(),
+                    vehicleType = vehicleType.trim().ifBlank { "Car" }
+                )
+            )
+        }
+
+        preferences.setActiveUserId(userId)
+        AuthResult.Success(user)
+    }
+
+    suspend fun login(email: String, password: String): AuthResult = withContext(Dispatchers.IO) {
+        val normalizedEmail = email.trim().lowercase(Locale.US)
+        if (normalizedEmail.isBlank() || password.isBlank()) {
+            return@withContext AuthResult.Error("Enter both email and password.")
+        }
+        val user = userDao.getByEmail(normalizedEmail)
+            ?: return@withContext AuthResult.Error("No local account found for this email.")
+
+        if (!PasswordHasher.verify(password, user.passwordSalt, user.passwordHash)) {
+            return@withContext AuthResult.Error("Incorrect password. Please try again.")
+        }
+
+        preferences.setActiveUserId(user.userId)
+        AuthResult.Success(user)
+    }
+
+    suspend fun logout() {
+        preferences.setActiveUserId(null)
+    }
+
+    suspend fun updateProfile(user: UserEntity, fullName: String, age: Int, phone: String) =
+        withContext(Dispatchers.IO) {
+            userDao.update(
+                user.copy(
+                    fullName = fullName.trim(),
+                    age = age.coerceIn(13, 120),
+                    phone = phone.trim()
+                )
+            )
+        }
+
+    suspend fun saveEmergencyContact(
+        userId: String,
+        existingId: String?,
+        name: String,
+        relationship: String,
+        phone: String,
+        isPrimary: Boolean
+    ) = withContext(Dispatchers.IO) {
+        if (isPrimary) {
+            contactDao.clearPrimary(userId)
+        }
+        contactDao.upsert(
+            EmergencyContactEntity(
+                contactId = existingId ?: "CNT-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}",
+                userId = userId,
+                name = name.trim(),
+                relationship = relationship.trim().ifBlank { "Emergency Contact" },
+                phone = phone.trim(),
+                isPrimary = isPrimary
+            )
+        )
+    }
+
+    suspend fun deleteEmergencyContact(contact: EmergencyContactEntity) =
+        withContext(Dispatchers.IO) {
+            contactDao.delete(contact)
+        }
+
+    suspend fun saveVehicle(
+        userId: String,
+        existingId: String?,
+        makeModel: String,
+        plateNumber: String,
+        color: String,
+        vehicleType: String
+    ) = withContext(Dispatchers.IO) {
+        vehicleDao.upsert(
+            VehicleEntity(
+                vehicleId = existingId ?: "VEH-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}",
+                userId = userId,
+                makeModel = makeModel.trim(),
+                plateNumber = plateNumber.trim().uppercase(Locale.US),
+                color = color.trim(),
+                vehicleType = vehicleType.trim().ifBlank { "Car" }
+            )
+        )
+    }
+}
+
+class IncidentRepository(
+    private val context: Context,
+    private val incidentDao: IncidentDao,
+    private val vehicleDao: VehicleDao,
+    private val contactDao: EmergencyContactDao,
+    private val preferences: UserPreferences,
+    private val syncGateway: IncidentSyncGateway
+) {
+    fun observeForUser(userId: String): Flow<List<IncidentEntity>> =
+        incidentDao.observeForUser(userId)
+
+    fun observeLatestForUser(userId: String): Flow<IncidentEntity?> =
+        incidentDao.observeLatestForUser(userId)
+
+    fun observeById(incidentId: String): Flow<IncidentEntity?> =
+        incidentDao.observeById(incidentId)
+
+    fun observePendingSyncCount(userId: String): Flow<Int> =
+        incidentDao.observePendingSyncCount(userId)
+
+    suspend fun recordAutoDetectedIncident(
+        eventId: String,
+        detectedAtMs: Long,
+        reading: PreprocessedReading,
+        evaluation: DetectionEvaluation,
+        severity: SeverityEstimate,
+        confirmationStatus: ConfirmationStatus,
+        userNotes: String,
+        hazardInfo: String
+    ): IncidentEntity? = withContext(Dispatchers.IO) {
+        val userId = preferences.activeUserId.firstOrNull() ?: return@withContext null
+        val vehicle = vehicleDao.getForUser(userId)
+        val contact = contactDao.getPrimaryForUser(userId)
+
+        val syncStatus = if (confirmationStatus == ConfirmationStatus.SAFE) {
+            SyncStatus.SAFE_LOCAL_RECORD
+        } else {
+            syncGateway.initialSyncStatus()
+        }
+        val responseStatus = if (confirmationStatus == ConfirmationStatus.SAFE) {
+            ResponseStatus.DISMISSED_SAFE
+        } else {
+            ResponseStatus.QUEUED_LOCAL
+        }
+
+        val entity = IncidentPacketBuilder.buildIncidentEntity(
+            context = context,
+            incidentId = eventId,
+            userId = userId,
+            detectedAtMs = detectedAtMs,
+            source = DetectionSource.AUTO_RULE_ENGINE,
+            reading = reading,
+            evaluation = evaluation,
+            severity = severity,
+            confirmationStatus = confirmationStatus,
+            userNotes = userNotes,
+            hazardInfo = hazardInfo,
+            vehicle = vehicle,
+            emergencyContact = contact,
+            syncStatus = syncStatus,
+            responseStatus = responseStatus
+        )
+        incidentDao.insertIfAbsent(entity)
+        entity
+    }
+
+    suspend fun triggerManualSos(
+        reading: PreprocessedReading,
+        userNotes: String,
+        hazardInfo: String
+    ): IncidentEntity? = withContext(Dispatchers.IO) {
+        val userId = preferences.activeUserId.firstOrNull() ?: return@withContext null
+        val vehicle = vehicleDao.getForUser(userId)
+        val contact = contactDao.getPrimaryForUser(userId)
+        val incidentId = "SOS-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}"
+        val now = System.currentTimeMillis()
+
+        val manualSeverity = SeverityEstimate(
+            level = SeverityLevel.UNKNOWN,
+            rationale = "Manual SOS triggered by occupant. Potential crash severity is marked Unknown until assessed.",
+            contributingConditions = listOf("Occupant pressed Manual SOS"),
+            reliableDataSufficient = false
+        )
+
+        val entity = IncidentPacketBuilder.buildIncidentEntity(
+            context = context,
+            incidentId = incidentId,
+            userId = userId,
+            detectedAtMs = now,
+            source = DetectionSource.MANUAL_SOS,
+            reading = reading,
+            evaluation = null,
+            severity = manualSeverity,
+            confirmationStatus = ConfirmationStatus.MANUAL_BYPASS,
+            userNotes = userNotes,
+            hazardInfo = hazardInfo,
+            vehicle = vehicle,
+            emergencyContact = contact,
+            syncStatus = syncGateway.initialSyncStatus(),
+            responseStatus = ResponseStatus.QUEUED_LOCAL
+        )
+        incidentDao.insertIfAbsent(entity)
+        entity
+    }
+}

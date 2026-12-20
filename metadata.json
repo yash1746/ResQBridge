@@ -1,0 +1,6 @@
+{
+  "name": "ResQBridge",
+  "description": "Rule-based road accident detection and emergency response coordination app with local-only Room storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

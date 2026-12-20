@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">ResQBridge</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_detection">Detection</string>
+    <string name="nav_incidents">Incidents</string>
+    <string name="nav_profile">Profile</string>
+    <string name="confirmation_prompt">A possible accident has been detected. Are you safe?</string>
+    <string name="action_im_safe">I\'m Safe</string>
+    <string name="action_need_help">I Need Emergency Assistance</string>
+    <string name="action_manual_sos">Manual SOS</string>
+    <string name="local_only_notice">Local-Only Mode (Room Storage). Incidents are saved on this device and marked Pending Backend Sync until a FastAPI server is connected.</string>
+    <string name="severity_disclaimer">Estimates potential crash severity from sensor rules only. Does not determine actual occupant medical injuries.</string>
+    <string name="notification_channel_monitoring_name">Accident Monitoring</string>
+    <string name="notification_channel_monitoring_desc">Ongoing status while smartphone sensor monitoring is active.</string>
+    <string name="notification_channel_alerts_name">Emergency Alerts</string>
+    <string name="notification_channel_alerts_desc">Possible accident confirmations, SOS receipts, and incident status updates.</string>
+</resources>
