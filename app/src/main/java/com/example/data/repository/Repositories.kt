@@ -39,6 +39,10 @@ class AuthRepository(
     private val vehicleDao: VehicleDao,
     private val preferences: UserPreferences
 ) {
+    companion object {
+        const val GOOGLE_AUTH_NO_PASSWORD = "__GOOGLE_AUTH_NO_PASSWORD__"
+    }
+
     val activeUserId: Flow<String?> = preferences.activeUserId
 
     fun observeUser(userId: String): Flow<UserEntity?> = userDao.observeById(userId)
@@ -131,12 +135,61 @@ class AuthRepository(
         val user = userDao.getByEmail(normalizedEmail)
             ?: return@withContext AuthResult.Error("No local account found for this email.")
 
+        if (user.passwordHash == GOOGLE_AUTH_NO_PASSWORD) {
+            return@withContext AuthResult.Error(
+                "This account uses Google Sign-In. Please tap Continue with Google."
+            )
+        }
+
         if (!PasswordHasher.verify(password, user.passwordSalt, user.passwordHash)) {
             return@withContext AuthResult.Error("Incorrect password. Please try again.")
         }
 
         preferences.setActiveUserId(user.userId)
         AuthResult.Success(user)
+    }
+
+    suspend fun signInWithGoogle(
+        email: String,
+        fullName: String,
+        providerUid: String
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val normalizedEmail = email.trim().lowercase(Locale.US)
+        if (normalizedEmail.isBlank()) {
+            return@withContext AuthResult.Error("Google account did not provide a valid email address.")
+        }
+        val cleanName = fullName.trim().ifBlank { normalizedEmail.substringBefore('@') }
+
+        val existing = userDao.getByEmail(normalizedEmail)
+        if (existing != null) {
+            val resolved = if (existing.fullName.isBlank()) {
+                existing.copy(fullName = cleanName).also { userDao.update(it) }
+            } else {
+                existing
+            }
+            preferences.setActiveUserId(resolved.userId)
+            return@withContext AuthResult.Success(resolved)
+        }
+
+        val cleanUid = providerUid.trim()
+        val userId = if (cleanUid.isNotBlank()) {
+            "USR-G-${cleanUid.take(24)}"
+        } else {
+            "USR-G-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}"
+        }
+
+        val newUser = UserEntity(
+            userId = userId,
+            fullName = cleanName,
+            age = 0,
+            phone = "",
+            email = normalizedEmail,
+            passwordHash = GOOGLE_AUTH_NO_PASSWORD,
+            passwordSalt = GOOGLE_AUTH_NO_PASSWORD
+        )
+        userDao.insert(newUser)
+        preferences.setActiveUserId(newUser.userId)
+        AuthResult.Success(newUser)
     }
 
     suspend fun logout() {
@@ -148,7 +201,7 @@ class AuthRepository(
             userDao.update(
                 user.copy(
                     fullName = fullName.trim(),
-                    age = age.coerceIn(13, 120),
+                    age = if (age <= 0) 0 else age.coerceIn(13, 120),
                     phone = phone.trim()
                 )
             )

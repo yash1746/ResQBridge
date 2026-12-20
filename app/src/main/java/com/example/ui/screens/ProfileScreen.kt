@@ -70,7 +70,7 @@ fun ProfileScreen(
     val safety = ResQTheme.safetyColors
 
     var fullName by remember(user) { mutableStateOf(user?.fullName.orEmpty()) }
-    var ageText by remember(user) { mutableStateOf(user?.age?.toString().orEmpty()) }
+    var ageText by remember(user) { mutableStateOf(user?.age?.takeIf { it > 0 }?.toString().orEmpty()) }
     var phone by remember(user) { mutableStateOf(user?.phone.orEmpty()) }
 
     var makeModel by remember(vehicle) { mutableStateOf(vehicle?.makeModel.orEmpty()) }
@@ -83,7 +83,7 @@ fun ProfileScreen(
 
     LaunchedEffect(user) {
         fullName = user?.fullName.orEmpty()
-        ageText = user?.age?.toString().orEmpty()
+        ageText = user?.age?.takeIf { it > 0 }?.toString().orEmpty()
         phone = user?.phone.orEmpty()
     }
     LaunchedEffect(vehicle) {

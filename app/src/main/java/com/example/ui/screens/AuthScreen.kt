@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +31,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -41,10 +45,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.ui.components.LocalModeBanner
 import com.example.viewmodel.AuthUiState
 
@@ -66,8 +73,10 @@ fun AuthScreen(
         vehicleColor: String,
         vehicleType: String
     ) -> Unit,
+    onGoogleSignIn: (Context) -> Unit,
     onClearError: () -> Unit
 ) {
+    val context = LocalContext.current
     var isRegisterMode by remember { mutableStateOf(false) }
 
     var fullName by remember { mutableStateOf("") }
@@ -345,7 +354,7 @@ fun AuthScreen(
                                 onLogin(email, password)
                             }
                         },
-                        enabled = !uiState.isLoading,
+                        enabled = !uiState.isLoading && !uiState.isGoogleLoading,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
@@ -361,11 +370,59 @@ fun AuthScreen(
                             Text(if (isRegisterMode) "Create Local Account" else "Sign In")
                         }
                     }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        HorizontalDivider(modifier = Modifier.weight(1f))
+                        Text(
+                            text = "OR",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f))
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            onClearError()
+                            onGoogleSignIn(context)
+                        },
+                        enabled = !uiState.isLoading && !uiState.isGoogleLoading,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("google_sign_in_button")
+                    ) {
+                        if (uiState.isGoogleLoading) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_google_logo),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.size(10.dp))
+                            Text(
+                                text = "Continue with Google",
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
             }
 
             Text(
-                text = "Credentials are stored securely on-device using salted PBKDF2 hashing. No cloud account or ML services are used in this build.",
+                text = "Local email/password accounts use salted PBKDF2 hashing on-device. Google Sign-In uses Android Credential Manager (and Firebase Auth when google-services.json is configured) and syncs your profile locally.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

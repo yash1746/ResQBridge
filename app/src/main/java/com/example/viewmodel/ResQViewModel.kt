@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.ResQBridgeApp
+import com.example.data.auth.GoogleAuthHelper
+import com.example.data.auth.GoogleAuthResult
 import com.example.data.local.EmergencyContactEntity
 import com.example.data.local.IncidentEntity
 import com.example.data.local.UserEntity
@@ -32,6 +34,7 @@ import kotlinx.coroutines.launch
 
 data class AuthUiState(
     val isLoading: Boolean = false,
+    val isGoogleLoading: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -157,9 +160,48 @@ class ResQViewModel(
         }
     }
 
+    fun signInWithGoogle(activityContext: Context) {
+        viewModelScope.launch {
+            _authUiState.value = AuthUiState(isGoogleLoading = true)
+            when (val googleResult = GoogleAuthHelper.signIn(activityContext)) {
+                is GoogleAuthResult.Success -> {
+                    when (
+                        val localResult = authRepository.signInWithGoogle(
+                            email = googleResult.email,
+                            fullName = googleResult.displayName,
+                            providerUid = googleResult.uid
+                        )
+                    ) {
+                        is AuthResult.Success -> {
+                            _authUiState.value = AuthUiState()
+                            _feedbackMessage.value = if (googleResult.viaFirebase) {
+                                "Signed in with Google."
+                            } else {
+                                "Signed in with Google account (synced locally)."
+                            }
+                        }
+                        is AuthResult.Error -> {
+                            _authUiState.value = AuthUiState(errorMessage = localResult.message)
+                        }
+                    }
+                }
+                GoogleAuthResult.Cancelled -> {
+                    _authUiState.value = AuthUiState()
+                }
+                is GoogleAuthResult.NotConfigured -> {
+                    _authUiState.value = AuthUiState(errorMessage = googleResult.message)
+                }
+                is GoogleAuthResult.Error -> {
+                    _authUiState.value = AuthUiState(errorMessage = googleResult.message)
+                }
+            }
+        }
+    }
+
     fun logout() {
         viewModelScope.launch {
             monitoringRuntime.stopMonitoring()
+            GoogleAuthHelper.signOut(appContext)
             authRepository.logout()
         }
     }
