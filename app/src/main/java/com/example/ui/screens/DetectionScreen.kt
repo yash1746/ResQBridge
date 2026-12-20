@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.DetectionThresholds
+import com.example.domain.model.SpeedUnit
 import com.example.service.MonitoringState
 import com.example.ui.components.CenteredAnalogAxisBar
 import com.example.ui.components.ClassificationBadge
@@ -61,6 +62,7 @@ import java.util.Locale
 @Composable
 fun DetectionScreen(
     monitoringState: MonitoringState,
+    speedUnit: SpeedUnit = SpeedUnit.KMH,
     onToggleMonitoring: (Boolean) -> Unit,
     onSaveThresholds: (DetectionThresholds) -> Unit,
     onResetThresholds: () -> Unit
@@ -414,7 +416,7 @@ fun DetectionScreen(
                         ) {
                             Text("Speed / Drop (${thresholds.speedWindowSeconds}s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                text = "${reading.gps.speedKmh?.let { String.format(Locale.US, "%.1f km/h", it) } ?: "Unknown"} / ${reading.speedDropKmhInWindow?.let { String.format(Locale.US, "%.1f km/h", it) } ?: "Unknown"}",
+                                text = "${reading.gps.speedKmh?.let { speedUnit.formatSpeed(it, 1) } ?: "Unknown"} / ${reading.speedDropKmhInWindow?.let { speedUnit.formatSpeed(it, 1) } ?: "Unknown"}",
                                 style = TelemetryTextStyle.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize)
                             )
                         }
@@ -472,7 +474,7 @@ fun DetectionScreen(
 
                         if (!showThresholdEditor) {
                             Text(
-                                text = "Accel: ${String.format(Locale.US, "%.1f", thresholds.accelThresholdG)} g • Gyro: ${String.format(Locale.US, "%.0f", thresholds.gyroThresholdDegPerSec)} °/s • Speed Drop: ${String.format(Locale.US, "%.0f", thresholds.speedDropKmh)} km/h / ${thresholds.speedWindowSeconds}s • Timeout: ${thresholds.confirmationTimeoutSeconds}s • Cooldown: ${thresholds.cooldownSeconds}s",
+                                text = "Accel: ${String.format(Locale.US, "%.1f", thresholds.accelThresholdG)} g • Gyro: ${String.format(Locale.US, "%.0f", thresholds.gyroThresholdDegPerSec)} °/s • Speed Drop: ${speedUnit.formatSpeed(thresholds.speedDropKmh, 0)} / ${thresholds.speedWindowSeconds}s • Timeout: ${thresholds.confirmationTimeoutSeconds}s • Cooldown: ${thresholds.cooldownSeconds}s",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -493,7 +495,7 @@ fun DetectionScreen(
                             )
                             ThresholdSlider(
                                 label = "Sudden Speed Reduction",
-                                valueLabel = String.format(Locale.US, "%.0f km/h", draftSpeedDrop),
+                                valueLabel = speedUnit.formatSpeed(draftSpeedDrop, 0),
                                 value = draftSpeedDrop.toFloat(),
                                 range = 10f..80f,
                                 onValueChange = { draftSpeedDrop = it.toDouble() }
@@ -591,7 +593,7 @@ fun DetectionScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "A: ${entry.accelG?.let { String.format(Locale.US, "%.2fg", it) } ?: "N/A"}  G: ${entry.gyroDegSec?.let { String.format(Locale.US, "%.0f°/s", it) } ?: "N/A"}  V: ${entry.speedKmh?.let { String.format(Locale.US, "%.1fkm/h", it) } ?: "N/A"}",
+                                    text = "A: ${entry.accelG?.let { String.format(Locale.US, "%.2fg", it) } ?: "N/A"}  G: ${entry.gyroDegSec?.let { String.format(Locale.US, "%.0f°/s", it) } ?: "N/A"}  V: ${entry.speedKmh?.let { speedUnit.formatSpeed(it, 1) } ?: "N/A"}",
                                     style = TelemetryTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

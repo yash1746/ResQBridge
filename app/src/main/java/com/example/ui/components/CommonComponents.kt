@@ -401,7 +401,7 @@ fun IncidentLifecycleTimeline(
     } else {
         listOf(
             TimelineStep("1. Accident detected", formatTimestamp(detectedAtMs), TimelineStepState.COMPLETED),
-            TimelineStep("2. Incident queued locally", queuedAtMs?.let { formatTimestamp(it) } ?: "Queued in Room storage", TimelineStepState.COMPLETED),
+            TimelineStep("2. Incident queued locally", queuedAtMs?.let { formatTimestamp(it) } ?: "Queued on device", TimelineStepState.COMPLETED),
             TimelineStep("3. Received by backend", "Pending — no FastAPI server connected", TimelineStepState.PENDING_LOCAL),
             TimelineStep("4. Emergency resources being assessed", "Not Available (local-only mode)", TimelineStepState.UNKNOWN_REMOTE),
             TimelineStep("5. Responder assigned", "Unknown / Not Available", TimelineStepState.UNKNOWN_REMOTE),
@@ -526,33 +526,6 @@ fun ManualSosDialog(
             }
         }
     )
-}
-
-@Composable
-fun LocalModeBanner(modifier: Modifier = Modifier) {
-    val safety = ResQTheme.safetyColors
-    Surface(
-        color = safety.warningContainer.copy(alpha = 0.7f),
-        contentColor = safety.onWarningContainer,
-        shape = MaterialTheme.shapes.medium,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.CloudOff,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = "Local-Only Mode: Stored via Room. Incidents are never marked backend-acknowledged until a FastAPI server is connected.",
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-    }
 }
 
 @Composable

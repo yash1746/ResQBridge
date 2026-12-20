@@ -71,6 +71,7 @@ class MonitoringRuntime(
     private val _pendingAlert = MutableStateFlow<PendingAccidentAlert?>(null)
     val pendingAlert: StateFlow<PendingAccidentAlert?> = _pendingAlert.asStateFlow()
 
+    private var alertVibrationEnabled: Boolean = true
     private var lastDebugAppendMs = 0L
 
     private val collector = DeviceSensorCollector(context) { accel, gyro, gps, status ->
@@ -81,6 +82,11 @@ class MonitoringRuntime(
         scope.launch {
             preferences.thresholds.collect { updated ->
                 _state.update { it.copy(thresholds = updated) }
+            }
+        }
+        scope.launch {
+            preferences.appPreferences.collect { updated ->
+                alertVibrationEnabled = updated.alertVibrationEnabled
             }
         }
         refreshHardwareStatus()
@@ -249,7 +255,8 @@ class MonitoringRuntime(
             NotificationHelper.showPossibleAccidentAlert(
                 context = context,
                 eventId = alert.eventId,
-                severityLabel = severity.level.label
+                severityLabel = severity.level.label,
+                vibrate = alertVibrationEnabled
             )
         }
     }

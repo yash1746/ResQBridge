@@ -3,12 +3,17 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AppLanguage
+import com.example.domain.model.AppPreferencesState
 import com.example.domain.model.DetectionThresholds
+import com.example.domain.model.SpeedUnit
+import com.example.domain.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -26,6 +31,11 @@ class UserPreferences(private val context: Context) {
         val CONFIRM_TIMEOUT_SEC = intPreferencesKey("confirm_timeout_sec")
         val COOLDOWN_SEC = intPreferencesKey("cooldown_sec")
         val SMOOTHING_ALPHA = doublePreferencesKey("smoothing_alpha")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val SPEED_UNIT = stringPreferencesKey("speed_unit")
+        val ALERT_VIBRATION = booleanPreferencesKey("alert_vibration")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
     }
 
     val activeUserId: Flow<String?> = context.resQDataStore.data.map { prefs ->
@@ -34,6 +44,16 @@ class UserPreferences(private val context: Context) {
 
     val futureFastApiBaseUrl: Flow<String> = context.resQDataStore.data.map { prefs ->
         prefs[Keys.FASTAPI_BASE_URL].orEmpty()
+    }
+
+    val appPreferences: Flow<AppPreferencesState> = context.resQDataStore.data.map { prefs ->
+        AppPreferencesState(
+            themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
+            language = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]),
+            speedUnit = SpeedUnit.fromKey(prefs[Keys.SPEED_UNIT]),
+            alertVibrationEnabled = prefs[Keys.ALERT_VIBRATION] ?: true,
+            keepScreenOnWhileMonitoring = prefs[Keys.KEEP_SCREEN_ON] ?: false
+        )
     }
 
     val thresholds: Flow<DetectionThresholds> = context.resQDataStore.data.map { prefs ->
@@ -61,6 +81,42 @@ class UserPreferences(private val context: Context) {
     suspend fun setFutureFastApiBaseUrl(url: String) {
         context.resQDataStore.edit { prefs ->
             prefs[Keys.FASTAPI_BASE_URL] = url.trim()
+        }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.resQDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = mode.storageKey
+        }
+    }
+
+    suspend fun setLanguage(language: AppLanguage) {
+        context.resQDataStore.edit { prefs ->
+            prefs[Keys.APP_LANGUAGE] = language.code
+        }
+    }
+
+    suspend fun setSpeedUnit(unit: SpeedUnit) {
+        context.resQDataStore.edit { prefs ->
+            prefs[Keys.SPEED_UNIT] = unit.storageKey
+        }
+    }
+
+    suspend fun setAlertVibrationEnabled(enabled: Boolean) {
+        context.resQDataStore.edit { prefs ->
+            prefs[Keys.ALERT_VIBRATION] = enabled
+        }
+    }
+
+    suspend fun setKeepScreenOnWhileMonitoring(enabled: Boolean) {
+        context.resQDataStore.edit { prefs ->
+            prefs[Keys.KEEP_SCREEN_ON] = enabled
+        }
+    }
+
+    suspend fun saveConfirmationTimeoutSeconds(seconds: Int) {
+        context.resQDataStore.edit { prefs ->
+            prefs[Keys.CONFIRM_TIMEOUT_SEC] = seconds.coerceIn(10, 120)
         }
     }
 

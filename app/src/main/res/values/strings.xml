@@ -8,7 +8,6 @@
     <string name="action_im_safe">I\'m Safe</string>
     <string name="action_need_help">I Need Emergency Assistance</string>
     <string name="action_manual_sos">Manual SOS</string>
-    <string name="local_only_notice">Local-Only Mode (Room Storage). Incidents are saved on this device and marked Pending Backend Sync until a FastAPI server is connected.</string>
     <string name="severity_disclaimer">Estimates potential crash severity from sensor rules only. Does not determine actual occupant medical injuries.</string>
     <string name="notification_channel_monitoring_name">Accident Monitoring</string>
     <string name="notification_channel_monitoring_desc">Ongoing status while smartphone sensor monitoring is active.</string>

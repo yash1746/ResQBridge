@@ -28,6 +28,17 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 
+sealed interface GoogleSignInOutcome {
+    data class ExistingUser(val user: UserEntity) : GoogleSignInOutcome
+    data class NeedsProfileCompletion(
+        val email: String,
+        val suggestedName: String,
+        val providerUid: String,
+        val existingUserId: String? = null
+    ) : GoogleSignInOutcome
+    data class Error(val message: String) : GoogleSignInOutcome
+}
+
 sealed interface AuthResult {
     data class Success(val user: UserEntity) : AuthResult
     data class Error(val message: String) : AuthResult
@@ -97,31 +108,16 @@ class AuthRepository(
         )
         userDao.insert(user)
 
-        if (contactName.isNotBlank() && contactPhone.isNotBlank()) {
-            contactDao.upsert(
-                EmergencyContactEntity(
-                    contactId = "CNT-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}",
-                    userId = userId,
-                    name = contactName.trim(),
-                    relationship = contactRelation.trim().ifBlank { "Emergency Contact" },
-                    phone = contactPhone.trim(),
-                    isPrimary = true
-                )
-            )
-        }
-
-        if (vehicleMakeModel.isNotBlank() || vehiclePlate.isNotBlank()) {
-            vehicleDao.upsert(
-                VehicleEntity(
-                    vehicleId = "VEH-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}",
-                    userId = userId,
-                    makeModel = vehicleMakeModel.trim().ifBlank { "Unspecified Vehicle" },
-                    plateNumber = vehiclePlate.trim().uppercase(Locale.US),
-                    color = vehicleColor.trim(),
-                    vehicleType = vehicleType.trim().ifBlank { "Car" }
-                )
-            )
-        }
+        saveOptionalContactAndVehicle(
+            userId = userId,
+            contactName = contactName,
+            contactRelation = contactRelation,
+            contactPhone = contactPhone,
+            vehicleMakeModel = vehicleMakeModel,
+            vehiclePlate = vehiclePlate,
+            vehicleColor = vehicleColor,
+            vehicleType = vehicleType
+        )
 
         preferences.setActiveUserId(userId)
         AuthResult.Success(user)
@@ -144,6 +140,117 @@ class AuthRepository(
         if (!PasswordHasher.verify(password, user.passwordSalt, user.passwordHash)) {
             return@withContext AuthResult.Error("Incorrect password. Please try again.")
         }
+
+        preferences.setActiveUserId(user.userId)
+        AuthResult.Success(user)
+    }
+
+    /**
+     * Checks whether a Google-authenticated user already exists with a complete profile.
+     * Existing complete users are signed straight in; new or incomplete Google users
+     * are routed to the profile completion form before entering the app.
+     */
+    suspend fun evaluateGoogleUser(
+        email: String,
+        fullName: String,
+        providerUid: String
+    ): GoogleSignInOutcome = withContext(Dispatchers.IO) {
+        val normalizedEmail = email.trim().lowercase(Locale.US)
+        if (normalizedEmail.isBlank()) {
+            return@withContext GoogleSignInOutcome.Error("Google account did not provide a valid email address.")
+        }
+        val suggestedName = fullName.trim().ifBlank { normalizedEmail.substringBefore('@') }
+        val existing = userDao.getByEmail(normalizedEmail)
+
+        if (existing != null) {
+            val isComplete = existing.fullName.isNotBlank() &&
+                existing.age in 13..120 &&
+                existing.phone.trim().length >= 7
+            return@withContext if (isComplete) {
+                preferences.setActiveUserId(existing.userId)
+                GoogleSignInOutcome.ExistingUser(existing)
+            } else {
+                GoogleSignInOutcome.NeedsProfileCompletion(
+                    email = normalizedEmail,
+                    suggestedName = existing.fullName.ifBlank { suggestedName },
+                    providerUid = providerUid.trim(),
+                    existingUserId = existing.userId
+                )
+            }
+        }
+
+        GoogleSignInOutcome.NeedsProfileCompletion(
+            email = normalizedEmail,
+            suggestedName = suggestedName,
+            providerUid = providerUid.trim(),
+            existingUserId = null
+        )
+    }
+
+    suspend fun completeGoogleProfile(
+        email: String,
+        providerUid: String,
+        existingUserId: String?,
+        fullName: String,
+        age: Int,
+        phone: String,
+        contactName: String,
+        contactRelation: String,
+        contactPhone: String,
+        vehicleMakeModel: String,
+        vehiclePlate: String,
+        vehicleColor: String,
+        vehicleType: String
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val normalizedEmail = email.trim().lowercase(Locale.US)
+        if (normalizedEmail.isBlank()) {
+            return@withContext AuthResult.Error("Google email address is missing.")
+        }
+        if (fullName.isBlank()) {
+            return@withContext AuthResult.Error("Please enter your full name.")
+        }
+        if (age !in 13..120) {
+            return@withContext AuthResult.Error("Please enter a valid age between 13 and 120.")
+        }
+        if (phone.trim().length < 7) {
+            return@withContext AuthResult.Error("Please enter a valid phone number.")
+        }
+
+        val existing = existingUserId?.let { userDao.getById(it) } ?: userDao.getByEmail(normalizedEmail)
+        val user = if (existing != null) {
+            existing.copy(
+                fullName = fullName.trim(),
+                age = age,
+                phone = phone.trim()
+            ).also { userDao.update(it) }
+        } else {
+            val cleanUid = providerUid.trim()
+            val userId = if (cleanUid.isNotBlank()) {
+                "USR-G-${cleanUid.take(24)}"
+            } else {
+                "USR-G-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}"
+            }
+            UserEntity(
+                userId = userId,
+                fullName = fullName.trim(),
+                age = age,
+                phone = phone.trim(),
+                email = normalizedEmail,
+                passwordHash = GOOGLE_AUTH_NO_PASSWORD,
+                passwordSalt = GOOGLE_AUTH_NO_PASSWORD
+            ).also { userDao.insert(it) }
+        }
+
+        saveOptionalContactAndVehicle(
+            userId = user.userId,
+            contactName = contactName,
+            contactRelation = contactRelation,
+            contactPhone = contactPhone,
+            vehicleMakeModel = vehicleMakeModel,
+            vehiclePlate = vehiclePlate,
+            vehicleColor = vehicleColor,
+            vehicleType = vehicleType
+        )
 
         preferences.setActiveUserId(user.userId)
         AuthResult.Success(user)
@@ -190,6 +297,42 @@ class AuthRepository(
         userDao.insert(newUser)
         preferences.setActiveUserId(newUser.userId)
         AuthResult.Success(newUser)
+    }
+
+    private suspend fun saveOptionalContactAndVehicle(
+        userId: String,
+        contactName: String,
+        contactRelation: String,
+        contactPhone: String,
+        vehicleMakeModel: String,
+        vehiclePlate: String,
+        vehicleColor: String,
+        vehicleType: String
+    ) {
+        if (contactName.isNotBlank() && contactPhone.isNotBlank()) {
+            contactDao.upsert(
+                EmergencyContactEntity(
+                    contactId = "CNT-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}",
+                    userId = userId,
+                    name = contactName.trim(),
+                    relationship = contactRelation.trim().ifBlank { "Emergency Contact" },
+                    phone = contactPhone.trim(),
+                    isPrimary = true
+                )
+            )
+        }
+        if (vehicleMakeModel.isNotBlank() || vehiclePlate.isNotBlank()) {
+            vehicleDao.upsert(
+                VehicleEntity(
+                    vehicleId = "VEH-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}",
+                    userId = userId,
+                    makeModel = vehicleMakeModel.trim().ifBlank { "Unspecified Vehicle" },
+                    plateNumber = vehiclePlate.trim().uppercase(Locale.US),
+                    color = vehicleColor.trim(),
+                    vehicleType = vehicleType.trim().ifBlank { "Car" }
+                )
+            )
+        }
     }
 
     suspend fun logout() {

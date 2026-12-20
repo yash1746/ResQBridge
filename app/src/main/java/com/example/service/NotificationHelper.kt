@@ -18,6 +18,7 @@ import com.example.R
 object NotificationHelper {
     const val CHANNEL_MONITORING = "resqbridge_monitoring"
     const val CHANNEL_ALERTS = "resqbridge_alerts"
+    const val CHANNEL_ALERTS_SILENT = "resqbridge_alerts_silent"
 
     const val NOTIFICATION_ID_MONITORING = 1001
     const val NOTIFICATION_ID_ACCIDENT_CONFIRM = 2001
@@ -48,8 +49,18 @@ object NotificationHelper {
             enableVibration(true)
         }
 
+        val silentAlertsChannel = NotificationChannel(
+            CHANNEL_ALERTS_SILENT,
+            "${context.getString(R.string.notification_channel_alerts_name)} (No Vibration)",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.notification_channel_alerts_desc)
+            enableVibration(false)
+        }
+
         manager.createNotificationChannel(monitoringChannel)
         manager.createNotificationChannel(alertsChannel)
+        manager.createNotificationChannel(silentAlertsChannel)
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -83,7 +94,12 @@ object NotificationHelper {
             .build()
     }
 
-    fun showPossibleAccidentAlert(context: Context, eventId: String, severityLabel: String) {
+    fun showPossibleAccidentAlert(
+        context: Context,
+        eventId: String,
+        severityLabel: String,
+        vibrate: Boolean = true
+    ) {
         if (!hasNotificationPermission(context)) return
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -95,7 +111,8 @@ object NotificationHelper {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+        val channelId = if (vibrate) CHANNEL_ALERTS else CHANNEL_ALERTS_SILENT
+        val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle("A possible accident has been detected. Are you safe?")
             .setContentText("Event $eventId • Potential severity: $severityLabel. Tap to respond.")

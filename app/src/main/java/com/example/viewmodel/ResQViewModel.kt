@@ -14,10 +14,15 @@ import com.example.data.local.UserPreferences
 import com.example.data.local.VehicleEntity
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.AuthResult
+import com.example.data.repository.GoogleSignInOutcome
 import com.example.data.repository.IncidentRepository
+import com.example.domain.model.AppLanguage
+import com.example.domain.model.AppPreferencesState
 import com.example.domain.model.ConfirmationStatus
 import com.example.domain.model.DetectionThresholds
 import com.example.domain.model.PendingAccidentAlert
+import com.example.domain.model.SpeedUnit
+import com.example.domain.model.ThemeMode
 import com.example.service.MonitoringRuntime
 import com.example.service.MonitoringState
 import com.example.service.NotificationHelper
@@ -32,10 +37,18 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+data class PendingGoogleOnboarding(
+    val email: String,
+    val suggestedName: String,
+    val providerUid: String,
+    val existingUserId: String? = null
+)
+
 data class AuthUiState(
     val isLoading: Boolean = false,
     val isGoogleLoading: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val pendingGoogleOnboarding: PendingGoogleOnboarding? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -76,6 +89,9 @@ class ResQViewModel(
 
     val futureFastApiUrl: StateFlow<String> = preferences.futureFastApiBaseUrl
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    val appPreferences: StateFlow<AppPreferencesState> = preferences.appPreferences
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferencesState())
 
     val monitoringState: StateFlow<MonitoringState> = monitoringRuntime.state
     val pendingAlert: StateFlow<PendingAccidentAlert?> = monitoringRuntime.pendingAlert
@@ -151,7 +167,7 @@ class ResQViewModel(
             ) {
                 is AuthResult.Success -> {
                     _authUiState.value = AuthUiState(isLoading = false)
-                    _feedbackMessage.value = "Account created locally on this device."
+                    _feedbackMessage.value = "Account created successfully."
                 }
                 is AuthResult.Error -> {
                     _authUiState.value = AuthUiState(isLoading = false, errorMessage = result.message)
@@ -163,38 +179,104 @@ class ResQViewModel(
     fun signInWithGoogle(activityContext: Context) {
         viewModelScope.launch {
             _authUiState.value = AuthUiState(isGoogleLoading = true)
-            when (val googleResult = GoogleAuthHelper.signIn(activityContext)) {
-                is GoogleAuthResult.Success -> {
-                    when (
-                        val localResult = authRepository.signInWithGoogle(
-                            email = googleResult.email,
-                            fullName = googleResult.displayName,
-                            providerUid = googleResult.uid
-                        )
-                    ) {
-                        is AuthResult.Success -> {
-                            _authUiState.value = AuthUiState()
-                            _feedbackMessage.value = if (googleResult.viaFirebase) {
-                                "Signed in with Google."
-                            } else {
-                                "Signed in with Google account (synced locally)."
+            try {
+                when (val googleResult = GoogleAuthHelper.signIn(activityContext)) {
+                    is GoogleAuthResult.Success -> {
+                        when (
+                            val outcome = authRepository.evaluateGoogleUser(
+                                email = googleResult.email,
+                                fullName = googleResult.displayName,
+                                providerUid = googleResult.uid
+                            )
+                        ) {
+                            is GoogleSignInOutcome.ExistingUser -> {
+                                _authUiState.value = AuthUiState()
+                                _feedbackMessage.value = "Welcome back, ${outcome.user.fullName}!"
+                            }
+                            is GoogleSignInOutcome.NeedsProfileCompletion -> {
+                                _authUiState.value = AuthUiState(
+                                    pendingGoogleOnboarding = PendingGoogleOnboarding(
+                                        email = outcome.email,
+                                        suggestedName = outcome.suggestedName,
+                                        providerUid = outcome.providerUid,
+                                        existingUserId = outcome.existingUserId
+                                    )
+                                )
+                            }
+                            is GoogleSignInOutcome.Error -> {
+                                _authUiState.value = AuthUiState(errorMessage = outcome.message)
                             }
                         }
-                        is AuthResult.Error -> {
-                            _authUiState.value = AuthUiState(errorMessage = localResult.message)
-                        }
+                    }
+                    GoogleAuthResult.Cancelled -> {
+                        _authUiState.value = AuthUiState()
+                    }
+                    is GoogleAuthResult.NotConfigured -> {
+                        _authUiState.value = AuthUiState(errorMessage = googleResult.message)
+                    }
+                    is GoogleAuthResult.Error -> {
+                        _authUiState.value = AuthUiState(errorMessage = googleResult.message)
                     }
                 }
-                GoogleAuthResult.Cancelled -> {
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _authUiState.update { it.copy(isGoogleLoading = false) }
+                throw e
+            }
+        }
+    }
+
+    fun completeGoogleProfile(
+        fullName: String,
+        ageText: String,
+        phone: String,
+        contactName: String,
+        contactRelation: String,
+        contactPhone: String,
+        vehicleMakeModel: String,
+        vehiclePlate: String,
+        vehicleColor: String,
+        vehicleType: String
+    ) {
+        val pending = _authUiState.value.pendingGoogleOnboarding ?: return
+        val age = ageText.toIntOrNull()
+        if (age == null) {
+            _authUiState.update { it.copy(errorMessage = "Enter a valid numeric age.") }
+            return
+        }
+        viewModelScope.launch {
+            _authUiState.update { it.copy(isLoading = true, errorMessage = null) }
+            when (
+                val result = authRepository.completeGoogleProfile(
+                    email = pending.email,
+                    providerUid = pending.providerUid,
+                    existingUserId = pending.existingUserId,
+                    fullName = fullName,
+                    age = age,
+                    phone = phone,
+                    contactName = contactName,
+                    contactRelation = contactRelation,
+                    contactPhone = contactPhone,
+                    vehicleMakeModel = vehicleMakeModel,
+                    vehiclePlate = vehiclePlate,
+                    vehicleColor = vehicleColor,
+                    vehicleType = vehicleType
+                )
+            ) {
+                is AuthResult.Success -> {
                     _authUiState.value = AuthUiState()
+                    _feedbackMessage.value = "Profile saved. Welcome to ResQBridge!"
                 }
-                is GoogleAuthResult.NotConfigured -> {
-                    _authUiState.value = AuthUiState(errorMessage = googleResult.message)
-                }
-                is GoogleAuthResult.Error -> {
-                    _authUiState.value = AuthUiState(errorMessage = googleResult.message)
+                is AuthResult.Error -> {
+                    _authUiState.update { it.copy(isLoading = false, errorMessage = result.message) }
                 }
             }
+        }
+    }
+
+    fun cancelGoogleOnboarding() {
+        viewModelScope.launch {
+            GoogleAuthHelper.signOut(appContext)
+            _authUiState.value = AuthUiState()
         }
     }
 
@@ -229,6 +311,42 @@ class ResQViewModel(
         viewModelScope.launch {
             preferences.resetThresholds()
             _feedbackMessage.value = "Thresholds reset to initial experimental defaults."
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch {
+            preferences.setThemeMode(mode)
+        }
+    }
+
+    fun setLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            preferences.setLanguage(language)
+        }
+    }
+
+    fun setSpeedUnit(unit: SpeedUnit) {
+        viewModelScope.launch {
+            preferences.setSpeedUnit(unit)
+        }
+    }
+
+    fun setAlertVibrationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setAlertVibrationEnabled(enabled)
+        }
+    }
+
+    fun setKeepScreenOnWhileMonitoring(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setKeepScreenOnWhileMonitoring(enabled)
+        }
+    }
+
+    fun saveConfirmationTimeoutSeconds(seconds: Int) {
+        viewModelScope.launch {
+            preferences.saveConfirmationTimeoutSeconds(seconds)
         }
     }
 

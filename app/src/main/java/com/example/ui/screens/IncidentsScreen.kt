@@ -38,7 +38,6 @@ import com.example.domain.model.ConfirmationStatus
 import com.example.domain.model.DetectionSource
 import com.example.domain.model.SyncStatus
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.LocalModeBanner
 import com.example.ui.components.SeverityBadge
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.components.formatTimestamp
@@ -89,7 +88,6 @@ fun IncidentsScreen(
                 }
             }
 
-            item { LocalModeBanner() }
 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

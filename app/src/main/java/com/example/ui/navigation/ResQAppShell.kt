@@ -57,15 +57,17 @@ import com.example.service.NotificationHelper
 import com.example.ui.screens.AccidentConfirmationScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DetectionScreen
+import com.example.ui.screens.GoogleProfileCompletionScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.IncidentDetailScreen
 import com.example.ui.screens.IncidentsScreen
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.viewmodel.ResQViewModel
 
 private data class TopDestination(
     val route: String,
-    val label: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String
@@ -75,13 +77,14 @@ private const val ROUTE_HOME = "home"
 private const val ROUTE_DETECTION = "detection"
 private const val ROUTE_INCIDENTS = "incidents"
 private const val ROUTE_PROFILE = "profile"
+private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_INCIDENT_DETAIL = "incident_detail/{incidentId}"
 
 private val topDestinations = listOf(
-    TopDestination(ROUTE_HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
-    TopDestination(ROUTE_DETECTION, "Detection", Icons.Filled.Sensors, Icons.Outlined.Sensors, "nav_detection"),
-    TopDestination(ROUTE_INCIDENTS, "Incidents", Icons.Filled.History, Icons.Outlined.History, "nav_incidents"),
-    TopDestination(ROUTE_PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person, "nav_profile")
+    TopDestination(ROUTE_HOME, Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
+    TopDestination(ROUTE_DETECTION, Icons.Filled.Sensors, Icons.Outlined.Sensors, "nav_detection"),
+    TopDestination(ROUTE_INCIDENTS, Icons.Filled.History, Icons.Outlined.History, "nav_incidents"),
+    TopDestination(ROUTE_PROFILE, Icons.Filled.Person, Icons.Outlined.Person, "nav_profile")
 )
 
 @Composable
@@ -98,10 +101,12 @@ fun ResQAppShell(
     val latestIncident by viewModel.latestIncident.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val futureFastApiUrl by viewModel.futureFastApiUrl.collectAsStateWithLifecycle()
+    val appPreferences by viewModel.appPreferences.collectAsStateWithLifecycle()
     val monitoringState by viewModel.monitoringState.collectAsStateWithLifecycle()
     val pendingAlert by viewModel.pendingAlert.collectAsStateWithLifecycle()
     val authUiState by viewModel.authUiState.collectAsStateWithLifecycle()
     val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -173,13 +178,24 @@ fun ResQAppShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                AuthScreen(
-                    uiState = authUiState,
-                    onLogin = viewModel::login,
-                    onRegister = viewModel::register,
-                    onGoogleSignIn = viewModel::signInWithGoogle,
-                    onClearError = viewModel::clearAuthError
-                )
+                val pendingGoogle = authUiState.pendingGoogleOnboarding
+                if (pendingGoogle != null) {
+                    GoogleProfileCompletionScreen(
+                        pending = pendingGoogle,
+                        isLoading = authUiState.isLoading,
+                        errorMessage = authUiState.errorMessage,
+                        onComplete = viewModel::completeGoogleProfile,
+                        onCancel = viewModel::cancelGoogleOnboarding
+                    )
+                } else {
+                    AuthScreen(
+                        uiState = authUiState,
+                        onLogin = viewModel::login,
+                        onRegister = viewModel::register,
+                        onGoogleSignIn = viewModel::signInWithGoogle,
+                        onClearError = viewModel::clearAuthError
+                    )
+                }
             }
         }
         return
@@ -188,7 +204,8 @@ fun ResQAppShell(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
-    val isDetailScreen = currentDestination?.route == ROUTE_INCIDENT_DETAIL
+    val isSecondaryScreen = currentDestination?.route == ROUTE_INCIDENT_DETAIL ||
+        currentDestination?.route == ROUTE_SETTINGS
 
     LaunchedEffect(initialIncidentId) {
         if (!initialIncidentId.isNullOrBlank()) {
@@ -229,22 +246,28 @@ fun ResQAppShell(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useRail && !isDetailScreen) {
+                if (!useRail && !isSecondaryScreen) {
                     NavigationBar(
                         modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                     ) {
                         topDestinations.forEach { dest ->
                             val selected = currentDestination?.hierarchy?.any { it.route == dest.route } == true
+                            val label = when (dest.route) {
+                                ROUTE_HOME -> strings.navHome
+                                ROUTE_DETECTION -> strings.navDetection
+                                ROUTE_INCIDENTS -> strings.navIncidents
+                                else -> strings.navProfile
+                            }
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateToTop(dest.route) },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
+                                        contentDescription = label
                                     )
                                 },
-                                label = { Text(dest.label) },
+                                label = { Text(label) },
                                 modifier = Modifier.testTag(dest.testTag)
                             )
                         }
@@ -257,20 +280,26 @@ fun ResQAppShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useRail && !isDetailScreen) {
+                if (useRail && !isSecondaryScreen) {
                     NavigationRail {
                         topDestinations.forEach { dest ->
                             val selected = currentDestination?.hierarchy?.any { it.route == dest.route } == true
+                            val label = when (dest.route) {
+                                ROUTE_HOME -> strings.navHome
+                                ROUTE_DETECTION -> strings.navDetection
+                                ROUTE_INCIDENTS -> strings.navIncidents
+                                else -> strings.navProfile
+                            }
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateToTop(dest.route) },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
+                                        contentDescription = label
                                     )
                                 },
-                                label = { Text(dest.label) },
+                                label = { Text(label) },
                                 modifier = Modifier.testTag(dest.testTag)
                             )
                         }
@@ -303,6 +332,7 @@ fun ResQAppShell(
                     composable(ROUTE_DETECTION) {
                         DetectionScreen(
                             monitoringState = monitoringState,
+                            speedUnit = appPreferences.speedUnit,
                             onToggleMonitoring = requestToggleMonitoring,
                             onSaveThresholds = viewModel::saveThresholds,
                             onResetThresholds = viewModel::resetThresholds
@@ -321,19 +351,39 @@ fun ResQAppShell(
                             user = currentUser,
                             contacts = contacts,
                             vehicle = vehicle,
-                            futureFastApiUrl = futureFastApiUrl,
-                            notificationsEnabled = notificationsEnabled,
+                            appPreferences = appPreferences,
                             onUpdateProfile = viewModel::updateProfile,
                             onSaveContact = viewModel::saveEmergencyContact,
                             onDeleteContact = viewModel::deleteEmergencyContact,
                             onSaveVehicle = viewModel::saveVehicle,
-                            onSaveFutureApiUrl = viewModel::saveFutureFastApiUrl,
+                            onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                            onLogout = viewModel::logout
+                        )
+                    }
+
+                    composable(ROUTE_SETTINGS) {
+                        SettingsScreen(
+                            appPreferences = appPreferences,
+                            confirmationTimeoutSeconds = monitoringState.thresholds.confirmationTimeoutSeconds,
+                            futureFastApiUrl = futureFastApiUrl,
+                            notificationsEnabled = notificationsEnabled,
+                            onSelectThemeMode = viewModel::setThemeMode,
+                            onSelectLanguage = viewModel::setLanguage,
+                            onSelectSpeedUnit = viewModel::setSpeedUnit,
+                            onToggleAlertVibration = viewModel::setAlertVibrationEnabled,
+                            onSelectConfirmationTimeout = viewModel::saveConfirmationTimeoutSeconds,
+                            onToggleKeepScreenOn = viewModel::setKeepScreenOnWhileMonitoring,
                             onRequestNotificationPermission = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     notificationOnlyLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             },
-                            onLogout = viewModel::logout
+                            onOpenDetection = {
+                                navController.popBackStack()
+                                navigateToTop(ROUTE_DETECTION)
+                            },
+                            onSaveFutureApiUrl = viewModel::saveFutureFastApiUrl,
+                            onBack = { navController.popBackStack() }
                         )
                     }
 
