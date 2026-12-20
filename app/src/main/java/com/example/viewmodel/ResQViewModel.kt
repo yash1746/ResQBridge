@@ -300,6 +300,7 @@ class ResQViewModel(
 
     fun logout() {
         viewModelScope.launch {
+            monitoringRuntime.setSimulatorMode(false)
             monitoringRuntime.stopMonitoring()
             GoogleAuthHelper.signOut(appContext)
             authRepository.logout()
@@ -334,6 +335,29 @@ class ResQViewModel(
 
     fun resetSessionPeaks() {
         monitoringRuntime.resetSessionPeaks()
+    }
+
+    fun setSimulatorMode(enabled: Boolean) {
+        monitoringRuntime.setSimulatorMode(enabled)
+        _feedbackMessage.value = if (enabled) {
+            "Simulator WebSocket listening — hardware sensors paused."
+        } else {
+            "Simulator mode stopped."
+        }
+    }
+
+    fun deleteIncident(incidentId: String) {
+        viewModelScope.launch {
+            incidentRepository.deleteIncident(incidentId)
+            _feedbackMessage.value = "Incident deleted."
+        }
+    }
+
+    fun deleteAllIncidents() {
+        viewModelScope.launch {
+            incidentRepository.deleteAllIncidents()
+            _feedbackMessage.value = "All incident history cleared."
+        }
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -482,7 +506,8 @@ class ResQViewModel(
                 severity = alert.severity,
                 confirmationStatus = status,
                 userNotes = userNotes,
-                hazardInfo = hazardInfo
+                hazardInfo = hazardInfo,
+                isTestEvent = alert.isTestEvent
             )
             if (saved != null) {
                 val title = if (status == ConfirmationStatus.SAFE) {

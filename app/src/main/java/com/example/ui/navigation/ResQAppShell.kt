@@ -371,14 +371,18 @@ fun ResQAppShell(
                             onToggleMonitoring = requestToggleMonitoring,
                             onSaveThresholds = viewModel::saveThresholds,
                             onResetThresholds = viewModel::resetThresholds,
-                            onResetPeaks = viewModel::resetSessionPeaks
+                            onResetPeaks = viewModel::resetSessionPeaks,
+                            onToggleSimulatorMode = viewModel::setSimulatorMode,
+                            onFeedback = viewModel::postFeedback
                         )
                     }
 
                     composable(ROUTE_INCIDENTS) {
                         IncidentsScreen(
                             incidents = incidents,
-                            onOpenIncident = { id -> navController.navigate("incident_detail/$id") }
+                            onOpenIncident = { id -> navController.navigate("incident_detail/$id") },
+                            onDeleteIncident = viewModel::deleteIncident,
+                            onDeleteAllIncidents = viewModel::deleteAllIncidents
                         )
                     }
 
@@ -433,7 +437,8 @@ fun ResQAppShell(
                         }.collectAsStateWithLifecycle(initialValue = null)
                         IncidentDetailScreen(
                             incident = incident,
-                            onBack = { navController.popBackStack() }
+                            onBack = { navController.popBackStack() },
+                            onDeleteIncident = viewModel::deleteIncident
                         )
                     }
                 }

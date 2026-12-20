@@ -6,6 +6,10 @@ import androidx.core.content.ContextCompat
 import com.example.data.local.UserPreferences
 import com.example.data.sensors.DeviceSensorCollector
 import com.example.data.sensors.SensorEventSource
+import com.example.data.sensors.SimulatedSensorPacket
+import com.example.data.sensors.SimulatorWebSocketServer
+import com.example.data.sensors.WebSocketServerState
+import com.example.data.sensors.WebSocketStatus
 import com.example.domain.detection.AccidentDetector
 import com.example.domain.detection.RuleBasedDetectionEngine
 import com.example.domain.detection.RuleBasedSeverityEstimator
@@ -59,6 +63,8 @@ data class MonitoringState(
     val speedHistory: List<Pair<Long, Float>> = emptyList(),
     val sessionPeakAccelG: Double = 0.0,
     val sessionPeakGyroDegSec: Double = 0.0,
+    val simulatorModeEnabled: Boolean = false,
+    val wsServerState: WebSocketServerState = WebSocketServerState(),
     val debugHistory: List<DebugLogEntry> = emptyList(),
     val statusMessage: String? = null
 )
@@ -100,9 +106,33 @@ class MonitoringRuntime(
     private var windowMaxGyroDegSec = 0.0
     private var cachedDebugHistory: List<DebugLogEntry> = emptyList()
 
+    private var simAccel: RawAccelSample? = null
+    private var simGyro: RawGyroSample? = null
+    private var simGps: GpsReading = GpsReading.unavailable(SensorAvailability.WAITING_FIX)
+
     private val collector = DeviceSensorCollector(context) { accel, gyro, gps, status, source ->
-        handleSensorTick(accel, gyro, gps, status, source)
+        if (!_state.value.simulatorModeEnabled) {
+            handleSensorTick(
+                accel = accel,
+                gyro = gyro,
+                gps = gps,
+                status = status,
+                updateAccel = source == SensorEventSource.ACCEL,
+                updateGyro = source == SensorEventSource.GYRO,
+                isStatusOrGps = source == SensorEventSource.STATUS || source == SensorEventSource.GPS,
+                isSimulated = false
+            )
+        }
     }
+
+    private val wsServer = SimulatorWebSocketServer(
+        onStateChanged = { wsState ->
+            _state.update { it.copy(wsServerState = wsState) }
+        },
+        onPacketReceived = { packet ->
+            handleSimulatedPacket(packet)
+        }
+    )
 
     init {
         scope.launch {
@@ -137,8 +167,84 @@ class MonitoringRuntime(
         }
     }
 
-    fun startMonitoring(useForegroundService: Boolean) {
-        if (_state.value.isMonitoringActive) return
+    fun setSimulatorMode(enabled: Boolean) {
+        if (enabled) {
+            // Exclusively listen to WebSocket data — stop hardware sensors and FGS immediately.
+            collector.stop()
+            runCatching {
+                val intent = Intent(context, AccidentMonitoringService::class.java).apply {
+                    action = AccidentMonitoringService.ACTION_STOP
+                }
+                context.startService(intent)
+            }
+            resetBuffersForSession()
+            simAccel = null
+            simGyro = null
+            simGps = GpsReading.unavailable(SensorAvailability.WAITING_FIX)
+
+            _state.update {
+                it.copy(
+                    simulatorModeEnabled = true,
+                    isMonitoringActive = true,
+                    isForegroundServiceRunning = false,
+                    hardwareStatus = SensorHardwareStatus(
+                        accelerometer = SensorAvailability.WAITING_FIX,
+                        gyroscope = SensorAvailability.WAITING_FIX,
+                        gps = SensorAvailability.WAITING_FIX
+                    ),
+                    latestReading = PreprocessedReading.EMPTY,
+                    accelHistory = emptyList(),
+                    gyroHistory = emptyList(),
+                    speedHistory = emptyList(),
+                    sessionPeakAccelG = 0.0,
+                    sessionPeakGyroDegSec = 0.0,
+                    wsServerState = WebSocketServerState(
+                        status = WebSocketStatus.LISTENING,
+                        endpointUrl = SimulatorWebSocketServer.buildEndpointUrl()
+                    ),
+                    statusMessage = "Simulator WebSocket mode active — hardware sensors paused.",
+                    latestEvaluation = DetectionEvaluation(
+                        classification = ActivityClassification.NORMAL,
+                        triggeredConditions = emptyList(),
+                        ruleEvidenceRatio = 0.0,
+                        inCooldown = false,
+                        cooldownRemainingSeconds = 0,
+                        explanation = "Listening only for incoming WebSocket simulator packets."
+                    )
+                )
+            }
+            wsServer.start()
+        } else {
+            wsServer.stop()
+            resetBuffersForSession()
+            simAccel = null
+            simGyro = null
+            simGps = GpsReading.unavailable(SensorAvailability.WAITING_FIX)
+            _state.update {
+                it.copy(
+                    simulatorModeEnabled = false,
+                    isMonitoringActive = false,
+                    isForegroundServiceRunning = false,
+                    hardwareStatus = collector.checkHardwareStatus(),
+                    wsServerState = WebSocketServerState(
+                        status = WebSocketStatus.STOPPED,
+                        endpointUrl = SimulatorWebSocketServer.buildEndpointUrl()
+                    ),
+                    statusMessage = "Simulator mode stopped. Hardware monitoring paused.",
+                    latestEvaluation = DetectionEvaluation(
+                        classification = ActivityClassification.INACTIVE,
+                        triggeredConditions = emptyList(),
+                        ruleEvidenceRatio = 0.0,
+                        inCooldown = false,
+                        cooldownRemainingSeconds = 0,
+                        explanation = "Monitoring is inactive."
+                    )
+                )
+            }
+        }
+    }
+
+    private fun resetBuffersForSession() {
         synchronized(stateLock) {
             preprocessor.reset()
             detector.reset()
@@ -153,6 +259,16 @@ class MonitoringRuntime(
             lastDebugAppendMs = 0L
             lastClassification = ActivityClassification.NORMAL
         }
+    }
+
+    fun startMonitoring(useForegroundService: Boolean) {
+        if (_state.value.simulatorModeEnabled) {
+            // Never mix hardware sensors when Simulator Mode is toggled ON.
+            setSimulatorMode(true)
+            return
+        }
+        if (_state.value.isMonitoringActive) return
+        resetBuffersForSession()
 
         // Start collector immediately so sensors stream with zero delay regardless of FGS timing.
         collector.start()
@@ -192,6 +308,7 @@ class MonitoringRuntime(
     }
 
     fun stopMonitoring() {
+        wsServer.stop()
         collector.stop()
         runCatching {
             val intent = Intent(context, AccidentMonitoringService::class.java).apply {
@@ -210,6 +327,15 @@ class MonitoringRuntime(
             it.copy(
                 isMonitoringActive = false,
                 isForegroundServiceRunning = false,
+                hardwareStatus = collector.checkHardwareStatus(),
+                wsServerState = if (it.simulatorModeEnabled) {
+                    WebSocketServerState(
+                        status = WebSocketStatus.STOPPED,
+                        endpointUrl = SimulatorWebSocketServer.buildEndpointUrl()
+                    )
+                } else {
+                    it.wsServerState
+                },
                 statusMessage = "Monitoring paused.",
                 latestEvaluation = DetectionEvaluation(
                     classification = ActivityClassification.INACTIVE,
@@ -224,6 +350,7 @@ class MonitoringRuntime(
     }
 
     internal fun attachServiceCollector() {
+        if (_state.value.simulatorModeEnabled) return
         collector.start()
         _state.update { it.copy(isForegroundServiceRunning = true) }
     }
@@ -250,14 +377,50 @@ class MonitoringRuntime(
         )
     }
 
+    private fun handleSimulatedPacket(packet: SimulatedSensorPacket) {
+        if (!_state.value.simulatorModeEnabled) return
+        val accel: RawAccelSample?
+        val gyro: RawGyroSample?
+        val gps: GpsReading
+        val simStatus: SensorHardwareStatus
+        synchronized(stateLock) {
+            if (packet.accel != null) simAccel = packet.accel
+            if (packet.gyro != null) simGyro = packet.gyro
+            if (packet.gps != null) simGps = packet.gps
+            accel = simAccel
+            gyro = simGyro
+            gps = simGps
+            simStatus = SensorHardwareStatus(
+                accelerometer = if (accel != null) SensorAvailability.AVAILABLE else SensorAvailability.WAITING_FIX,
+                gyroscope = if (gyro != null) SensorAvailability.AVAILABLE else SensorAvailability.WAITING_FIX,
+                gps = if (gps.availability == SensorAvailability.AVAILABLE) SensorAvailability.AVAILABLE else SensorAvailability.WAITING_FIX
+            )
+        }
+        handleSensorTick(
+            accel = accel,
+            gyro = gyro,
+            gps = gps,
+            status = simStatus,
+            updateAccel = packet.accel != null,
+            updateGyro = packet.gyro != null,
+            isStatusOrGps = packet.gps != null,
+            isSimulated = true,
+            overrideTimestampMs = packet.timestampMs
+        )
+    }
+
     private fun handleSensorTick(
         accel: RawAccelSample?,
         gyro: RawGyroSample?,
         gps: GpsReading,
         status: SensorHardwareStatus,
-        source: SensorEventSource
+        updateAccel: Boolean,
+        updateGyro: Boolean,
+        isStatusOrGps: Boolean,
+        isSimulated: Boolean,
+        overrideTimestampMs: Long? = null
     ) {
-        val now = System.currentTimeMillis()
+        val now = overrideTimestampMs ?: System.currentTimeMillis()
         val thresholds = _state.value.thresholds
 
         val preprocessed: PreprocessedReading
@@ -281,20 +444,20 @@ class MonitoringRuntime(
                 alpha = thresholds.smoothingAlpha,
                 speedWindowSeconds = thresholds.speedWindowSeconds,
                 nowMs = now,
-                updateAccel = source == SensorEventSource.ACCEL,
-                updateGyro = source == SensorEventSource.GYRO
+                updateAccel = updateAccel,
+                updateGyro = updateGyro
             )
 
             // Always evaluate the rule engine at full hardware sensor rate so zero impacts are missed.
             evaluation = detector.evaluate(preprocessed, thresholds)
             severity = severityEstimator.estimate(preprocessed, evaluation, thresholds)
 
-            if (source == SensorEventSource.ACCEL && preprocessed.accelAvailable) {
+            if (updateAccel && preprocessed.accelAvailable) {
                 val samplePeak = preprocessed.peakAccelG
                 if (samplePeak > peakAccelG) peakAccelG = samplePeak
                 if (samplePeak > windowMaxAccelG) windowMaxAccelG = samplePeak
             }
-            if (source == SensorEventSource.GYRO && preprocessed.gyroAvailable) {
+            if (updateGyro && preprocessed.gyroAvailable) {
                 val samplePeak = preprocessed.peakGyroDegSec
                 if (samplePeak > peakGyroDegSec) peakGyroDegSec = samplePeak
                 if (samplePeak > windowMaxGyroDegSec) windowMaxGyroDegSec = samplePeak
@@ -304,8 +467,8 @@ class MonitoringRuntime(
             val isAccident = evaluation.classification == ActivityClassification.POSSIBLE_ACCIDENT
             val uiIntervalElapsed = now - lastUiEmitMs >= UI_UPDATE_INTERVAL_MS
 
-            shouldEmitUi = isAccident || classificationChanged ||
-                source == SensorEventSource.STATUS || source == SensorEventSource.GPS || uiIntervalElapsed
+            shouldEmitUi = isSimulated || isAccident || classificationChanged ||
+                isStatusOrGps || uiIntervalElapsed
 
             if (shouldEmitUi) {
                 lastUiEmitMs = now
@@ -341,7 +504,7 @@ class MonitoringRuntime(
                     windowMaxGyroDegSec = 0.0
                 }
 
-                if (source == SensorEventSource.GPS && gps.speedKmh != null) {
+                if (isStatusOrGps && gps.speedKmh != null) {
                     speedBuffer.addLast(now to gps.speedKmh.toFloat())
                     while (speedBuffer.size > MAX_GRAPH_POINTS) speedBuffer.removeFirst()
                 }
@@ -354,13 +517,14 @@ class MonitoringRuntime(
                 val shouldLog = isAccident || classificationChanged || (now - lastDebugAppendMs >= debugMinInterval)
                 if (shouldLog) {
                     lastDebugAppendMs = now
+                    val prefix = if (isSimulated) "[SIM] " else ""
                     val entry = DebugLogEntry(
                         timestampMs = now,
                         accelG = if (preprocessed.accelAvailable) maxOf(preprocessed.accelMagnitudeG, preprocessed.peakAccelG) else null,
                         gyroDegSec = if (preprocessed.gyroAvailable) maxOf(preprocessed.gyroMagnitudeDegSec, preprocessed.peakGyroDegSec) else null,
                         speedKmh = preprocessed.gps.speedKmh,
                         classification = evaluation.classification,
-                        note = evaluation.triggeredConditions.firstOrNull()?.label ?: evaluation.classification.label
+                        note = prefix + (evaluation.triggeredConditions.firstOrNull()?.label ?: evaluation.classification.label)
                     )
                     cachedDebugHistory = (listOf(entry) + cachedDebugHistory).take(60)
                 }
@@ -401,7 +565,8 @@ class MonitoringRuntime(
                 reading = preprocessed,
                 evaluation = evaluation,
                 severity = severity,
-                timeoutSeconds = thresholds.confirmationTimeoutSeconds
+                timeoutSeconds = thresholds.confirmationTimeoutSeconds,
+                isTestEvent = isSimulated
             )
             _pendingAlert.value = alert
             NotificationHelper.showPossibleAccidentAlert(

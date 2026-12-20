@@ -84,4 +84,10 @@ interface IncidentDao {
 
     @Update
     suspend fun update(incident: IncidentEntity)
+
+    @Query("DELETE FROM incidents WHERE incidentId = :incidentId AND userId = :userId")
+    suspend fun deleteById(incidentId: String, userId: String)
+
+    @Query("DELETE FROM incidents WHERE userId = :userId")
+    suspend fun deleteAllForUser(userId: String)
 }

@@ -18,8 +18,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -46,17 +48,21 @@ import com.example.ui.components.IncidentLifecycleTimeline
 import com.example.ui.components.SeverityBadge
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.components.formatTimestamp
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.LocalScreenStrings
 import com.example.ui.theme.TelemetryTextStyle
 
 @Composable
 fun IncidentDetailScreen(
     incident: IncidentEntity?,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onDeleteIncident: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val s = LocalScreenStrings.current
+    val appStrings = LocalAppStrings.current
     var showJsonDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -86,18 +92,30 @@ fun IncidentDetailScreen(
                         )
                     }
                     if (incident != null) {
-                        IconButton(
-                            onClick = {
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_SUBJECT, "ResQBridge Incident ${incident.incidentId}")
-                                    putExtra(Intent.EXTRA_TEXT, incident.fullPacketJson)
-                                }
-                                runCatching { context.startActivity(Intent.createChooser(sendIntent, "Export Incident JSON")) }
-                            },
-                            modifier = Modifier.testTag("share_incident_json_button")
-                        ) {
-                            Icon(Icons.Outlined.Share, contentDescription = "Export JSON packet")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { showDeleteDialog = true },
+                                modifier = Modifier.testTag("delete_incident_detail_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Delete incident",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/json"
+                                        putExtra(Intent.EXTRA_SUBJECT, "ResQBridge Incident ${incident.incidentId}")
+                                        putExtra(Intent.EXTRA_TEXT, incident.fullPacketJson)
+                                    }
+                                    runCatching { context.startActivity(Intent.createChooser(sendIntent, "Export Incident JSON")) }
+                                },
+                                modifier = Modifier.testTag("share_incident_json_button")
+                            ) {
+                                Icon(Icons.Outlined.Share, contentDescription = "Export JSON packet")
+                            }
                         }
                     }
                 }
@@ -241,6 +259,34 @@ fun IncidentDetailScreen(
             confirmButton = {
                 TextButton(onClick = { showJsonDialog = false }) {
                     Text(s.close)
+                }
+            }
+        )
+    }
+
+    if (showDeleteDialog && incident != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Delete Incident?") },
+            text = { Text("Remove ${incident.incidentId} from local history? This cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        onDeleteIncident(incident.incidentId)
+                        onBack()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_detail_button")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text(appStrings.cancel)
                 }
             }
         )

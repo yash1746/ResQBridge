@@ -58,6 +58,7 @@ import com.example.ui.components.GpsSpeedSparkline
 import com.example.ui.components.LiveSensorGraphCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SeverityBadge
+import com.example.ui.components.SimulatorWsCard
 import com.example.ui.components.formatShortTime
 import com.example.ui.i18n.LocalScreenStrings
 import com.example.ui.theme.ResQTheme
@@ -71,7 +72,9 @@ fun DetectionScreen(
     onToggleMonitoring: (Boolean) -> Unit,
     onSaveThresholds: (DetectionThresholds) -> Unit,
     onResetThresholds: () -> Unit,
-    onResetPeaks: () -> Unit = {}
+    onResetPeaks: () -> Unit = {},
+    onToggleSimulatorMode: (Boolean) -> Unit = {},
+    onFeedback: (String) -> Unit = {}
 ) {
     val reading = monitoringState.latestReading
     val eval = monitoringState.latestEvaluation
@@ -236,6 +239,16 @@ fun DetectionScreen(
                         }
                     }
                 }
+            }
+
+            // Simulator WebSocket Endpoint Mode Toggle
+            item(key = "simulator_ws_card") {
+                SimulatorWsCard(
+                    enabled = monitoringState.simulatorModeEnabled,
+                    wsState = monitoringState.wsServerState,
+                    onToggle = onToggleSimulatorMode,
+                    onCopyFeedback = onFeedback
+                )
             }
 
             // Accelerometer Live Graph Card (Total g vs Threshold + 3-Axis waveform)

@@ -457,7 +457,8 @@ class IncidentRepository(
         severity: SeverityEstimate,
         confirmationStatus: ConfirmationStatus,
         userNotes: String,
-        hazardInfo: String
+        hazardInfo: String,
+        isTestEvent: Boolean = false
     ): IncidentEntity? = withContext(Dispatchers.IO) {
         val userId = preferences.activeUserId.firstOrNull() ?: return@withContext null
         val vehicle = vehicleDao.getForUser(userId)
@@ -489,7 +490,8 @@ class IncidentRepository(
             vehicle = vehicle,
             emergencyContact = contact,
             syncStatus = syncStatus,
-            responseStatus = responseStatus
+            responseStatus = responseStatus,
+            isTestEvent = isTestEvent
         )
         incidentDao.insertIfAbsent(entity)
         entity
@@ -532,5 +534,15 @@ class IncidentRepository(
         )
         incidentDao.insertIfAbsent(entity)
         entity
+    }
+
+    suspend fun deleteIncident(incidentId: String) = withContext(Dispatchers.IO) {
+        val userId = preferences.activeUserId.firstOrNull() ?: return@withContext
+        incidentDao.deleteById(incidentId, userId)
+    }
+
+    suspend fun deleteAllIncidents() = withContext(Dispatchers.IO) {
+        val userId = preferences.activeUserId.firstOrNull() ?: return@withContext
+        incidentDao.deleteAllForUser(userId)
     }
 }

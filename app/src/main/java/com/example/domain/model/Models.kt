@@ -208,7 +208,8 @@ data class PendingAccidentAlert(
     val reading: PreprocessedReading,
     val evaluation: DetectionEvaluation,
     val severity: SeverityEstimate,
-    val timeoutSeconds: Int
+    val timeoutSeconds: Int,
+    val isTestEvent: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
