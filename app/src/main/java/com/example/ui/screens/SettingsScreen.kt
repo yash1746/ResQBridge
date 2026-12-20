@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -24,14 +26,14 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.ScreenLockPortrait
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -220,42 +222,6 @@ fun SettingsScreen(
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
-
-                                DropdownMenu(
-                                    expanded = showLanguageMenu,
-                                    onDismissRequest = { showLanguageMenu = false }
-                                ) {
-                                    AppLanguage.entries.forEach { lang ->
-                                        val isSelected = appPreferences.language == lang
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = if (lang == AppLanguage.ENGLISH) {
-                                                        lang.nativeLabel
-                                                    } else {
-                                                        "${lang.nativeLabel} (${lang.englishLabel})"
-                                                    }
-                                                )
-                                            },
-                                            trailingIcon = if (isSelected) {
-                                                {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Check,
-                                                        contentDescription = "Selected",
-                                                        tint = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                            } else {
-                                                null
-                                            },
-                                            onClick = {
-                                                showLanguageMenu = false
-                                                onSelectLanguage(lang)
-                                            },
-                                            modifier = Modifier.testTag("language_option_${lang.code}")
-                                        )
-                                    }
                                 }
                             }
 
@@ -614,6 +580,102 @@ fun SettingsScreen(
                 item { Spacer(modifier = Modifier.height(16.dp)) }
             }
         }
+    }
+
+    if (showLanguageMenu) {
+        var searchQuery by remember { mutableStateOf("") }
+        val filteredLanguages = remember(searchQuery) {
+            val q = searchQuery.trim().lowercase()
+            if (q.isEmpty()) {
+                AppLanguage.entries
+            } else {
+                AppLanguage.entries.filter { lang ->
+                    lang.englishLabel.lowercase().contains(q) ||
+                        lang.nativeLabel.lowercase().contains(q) ||
+                        lang.regionHint.lowercase().contains(q) ||
+                        lang.code.lowercase().contains(q)
+                }
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showLanguageMenu = false },
+            title = { Text(strings.languageLabel) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search language or state") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("language_search_input")
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                    ) {
+                        items(filteredLanguages, key = { it.code }) { lang ->
+                            val isSelected = appPreferences.language == lang
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showLanguageMenu = false
+                                        onSelectLanguage(lang)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 12.dp)
+                                    .testTag("language_option_${lang.code}"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (lang == AppLanguage.ENGLISH) {
+                                            lang.nativeLabel
+                                        } else {
+                                            "${lang.nativeLabel} (${lang.englishLabel})"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    Text(
+                                        text = lang.regionHint,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguageMenu = false }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
     }
 }
 

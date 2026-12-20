@@ -224,6 +224,20 @@ fun stringsFor(language: AppLanguage): AppStrings = when (language) {
     AppLanguage.KANNADA -> KannadaStrings
     AppLanguage.MALAYALAM -> MalayalamStrings
     AppLanguage.PUNJABI -> PunjabiStrings
+    AppLanguage.ODIA -> OdiaStrings
+    AppLanguage.ASSAMESE -> AssameseStrings
+    AppLanguage.KONKANI -> KonkaniStrings
+    AppLanguage.NEPALI -> NepaliStrings
+    AppLanguage.MANIPURI -> ManipuriStrings
+    AppLanguage.MIZO -> MizoStrings
+    AppLanguage.KHASI -> KhasiStrings
+    AppLanguage.URDU -> UrduStrings
+    AppLanguage.KASHMIRI -> KashmiriStrings
+    AppLanguage.DOGRI -> DogriStrings
+    AppLanguage.MAITHILI -> MaithiliStrings
+    AppLanguage.SANTALI -> SantaliStrings
+    AppLanguage.BODO -> BodoStrings
+    AppLanguage.SANSKRIT -> SanskritStrings
 }
 
 val LocalAppStrings = staticCompositionLocalOf { EnglishStrings }
