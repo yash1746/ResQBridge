@@ -332,6 +332,10 @@ class ResQViewModel(
         }
     }
 
+    fun resetSessionPeaks() {
+        monitoringRuntime.resetSessionPeaks()
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             preferences.setThemeMode(mode)

@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.example.data.local.UserPreferences
 import com.example.data.sensors.DeviceSensorCollector
+import com.example.data.sensors.SensorEventSource
 import com.example.domain.detection.AccidentDetector
 import com.example.domain.detection.RuleBasedDetectionEngine
 import com.example.domain.detection.RuleBasedSeverityEstimator
@@ -20,6 +21,7 @@ import com.example.domain.model.PreprocessedReading
 import com.example.domain.model.RawAccelSample
 import com.example.domain.model.RawGyroSample
 import com.example.domain.model.SensorAvailability
+import com.example.domain.model.SensorGraphPoint
 import com.example.domain.model.SensorHardwareStatus
 import com.example.domain.model.SeverityEstimate
 import com.example.domain.model.SeverityLevel
@@ -52,6 +54,11 @@ data class MonitoringState(
         reliableDataSufficient = false
     ),
     val thresholds: DetectionThresholds = DetectionThresholds.DEFAULT,
+    val accelHistory: List<SensorGraphPoint> = emptyList(),
+    val gyroHistory: List<SensorGraphPoint> = emptyList(),
+    val speedHistory: List<Pair<Long, Float>> = emptyList(),
+    val sessionPeakAccelG: Double = 0.0,
+    val sessionPeakGyroDegSec: Double = 0.0,
     val debugHistory: List<DebugLogEntry> = emptyList(),
     val statusMessage: String? = null
 )
@@ -62,8 +69,16 @@ class MonitoringRuntime(
     private val detector: AccidentDetector = RuleBasedDetectionEngine(),
     private val severityEstimator: SeverityEstimator = RuleBasedSeverityEstimator()
 ) {
+    companion object {
+        private const val MAX_GRAPH_POINTS = 60
+        private const val UI_UPDATE_INTERVAL_MS = 60L
+        private const val DEBUG_NORMAL_INTERVAL_MS = 750L
+        private const val DEBUG_ELEVATED_INTERVAL_MS = 400L
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val preprocessor = SensorPreprocessor()
+    private val stateLock = Any()
 
     private val _state = MutableStateFlow(MonitoringState())
     val state: StateFlow<MonitoringState> = _state.asStateFlow()
@@ -73,9 +88,20 @@ class MonitoringRuntime(
 
     private var alertVibrationEnabled: Boolean = true
     private var lastDebugAppendMs = 0L
+    private var lastUiEmitMs = 0L
+    private var lastClassification: ActivityClassification = ActivityClassification.INACTIVE
 
-    private val collector = DeviceSensorCollector(context) { accel, gyro, gps, status ->
-        handleSensorTick(accel, gyro, gps, status)
+    private val accelBuffer = ArrayDeque<SensorGraphPoint>(MAX_GRAPH_POINTS)
+    private val gyroBuffer = ArrayDeque<SensorGraphPoint>(MAX_GRAPH_POINTS)
+    private val speedBuffer = ArrayDeque<Pair<Long, Float>>(MAX_GRAPH_POINTS)
+    private var peakAccelG = 0.0
+    private var peakGyroDegSec = 0.0
+    private var windowMaxAccelG = 0.0
+    private var windowMaxGyroDegSec = 0.0
+    private var cachedDebugHistory: List<DebugLogEntry> = emptyList()
+
+    private val collector = DeviceSensorCollector(context) { accel, gyro, gps, status, source ->
+        handleSensorTick(accel, gyro, gps, status, source)
     }
 
     init {
@@ -96,10 +122,40 @@ class MonitoringRuntime(
         _state.update { it.copy(hardwareStatus = collector.checkHardwareStatus()) }
     }
 
+    fun resetSessionPeaks() {
+        synchronized(stateLock) {
+            peakAccelG = 0.0
+            peakGyroDegSec = 0.0
+            windowMaxAccelG = 0.0
+            windowMaxGyroDegSec = 0.0
+        }
+        _state.update {
+            it.copy(
+                sessionPeakAccelG = 0.0,
+                sessionPeakGyroDegSec = 0.0
+            )
+        }
+    }
+
     fun startMonitoring(useForegroundService: Boolean) {
         if (_state.value.isMonitoringActive) return
-        preprocessor.reset()
-        detector.reset()
+        synchronized(stateLock) {
+            preprocessor.reset()
+            detector.reset()
+            accelBuffer.clear()
+            gyroBuffer.clear()
+            speedBuffer.clear()
+            peakAccelG = 0.0
+            peakGyroDegSec = 0.0
+            windowMaxAccelG = 0.0
+            windowMaxGyroDegSec = 0.0
+            lastUiEmitMs = 0L
+            lastDebugAppendMs = 0L
+            lastClassification = ActivityClassification.NORMAL
+        }
+
+        // Start collector immediately so sensors stream with zero delay regardless of FGS timing.
+        collector.start()
 
         val canUseLocationFgs = useForegroundService && collector.hasLocationPermission()
         if (canUseLocationFgs) {
@@ -108,12 +164,7 @@ class MonitoringRuntime(
                     action = AccidentMonitoringService.ACTION_START
                 }
                 ContextCompat.startForegroundService(context, intent)
-            }.onFailure {
-                // Fallback to direct in-process collection if OS restricts FGS launch
-                collector.start()
             }
-        } else {
-            collector.start()
         }
 
         _state.update {
@@ -121,6 +172,11 @@ class MonitoringRuntime(
                 isMonitoringActive = true,
                 isForegroundServiceRunning = canUseLocationFgs,
                 hardwareStatus = collector.checkHardwareStatus(),
+                accelHistory = emptyList(),
+                gyroHistory = emptyList(),
+                speedHistory = emptyList(),
+                sessionPeakAccelG = 0.0,
+                sessionPeakGyroDegSec = 0.0,
                 statusMessage = if (canUseLocationFgs) {
                     "Continuous foreground monitoring active."
                 } else {
@@ -128,7 +184,8 @@ class MonitoringRuntime(
                 },
                 latestEvaluation = it.latestEvaluation.copy(
                     classification = ActivityClassification.NORMAL,
-                    explanation = "Monitoring started. Collecting and smoothing sensor streams."
+                    triggeredConditions = emptyList(),
+                    explanation = "Monitoring started. Collecting and evaluating live sensor streams."
                 )
             )
         }
@@ -142,8 +199,13 @@ class MonitoringRuntime(
             }
             context.startService(intent)
         }
-        preprocessor.reset()
-        detector.reset()
+        synchronized(stateLock) {
+            preprocessor.reset()
+            detector.reset()
+            lastClassification = ActivityClassification.INACTIVE
+            windowMaxAccelG = 0.0
+            windowMaxGyroDegSec = 0.0
+        }
         _state.update {
             it.copy(
                 isMonitoringActive = false,
@@ -192,51 +254,141 @@ class MonitoringRuntime(
         accel: RawAccelSample?,
         gyro: RawGyroSample?,
         gps: GpsReading,
-        status: SensorHardwareStatus
+        status: SensorHardwareStatus,
+        source: SensorEventSource
     ) {
         val now = System.currentTimeMillis()
         val thresholds = _state.value.thresholds
 
-        val preprocessed = preprocessor.process(
-            accel = accel,
-            accelAvailability = status.accelerometer,
-            gyro = gyro,
-            gyroAvailability = status.gyroscope,
-            gps = gps,
-            alpha = thresholds.smoothingAlpha,
-            speedWindowSeconds = thresholds.speedWindowSeconds,
-            nowMs = now
-        )
+        val preprocessed: PreprocessedReading
+        val evaluation: DetectionEvaluation
+        val severity: SeverityEstimate
+        val shouldEmitUi: Boolean
+        var accelSnapshot: List<SensorGraphPoint>? = null
+        var gyroSnapshot: List<SensorGraphPoint>? = null
+        var speedSnapshot: List<Pair<Long, Float>>? = null
+        var peakAccelSnapshot = 0.0
+        var peakGyroSnapshot = 0.0
+        var debugSnapshot: List<DebugLogEntry>? = null
 
-        val evaluation = detector.evaluate(preprocessed, thresholds)
-        val severity = severityEstimator.estimate(preprocessed, evaluation, thresholds)
-
-        val shouldLog = evaluation.classification != ActivityClassification.NORMAL ||
-            (now - lastDebugAppendMs >= 750L)
-
-        val updatedHistory = if (shouldLog) {
-            lastDebugAppendMs = now
-            val entry = DebugLogEntry(
-                timestampMs = now,
-                accelG = if (preprocessed.accelAvailable) preprocessed.accelMagnitudeG else null,
-                gyroDegSec = if (preprocessed.gyroAvailable) preprocessed.gyroMagnitudeDegSec else null,
-                speedKmh = preprocessed.gps.speedKmh,
-                classification = evaluation.classification,
-                note = evaluation.triggeredConditions.firstOrNull()?.label ?: evaluation.classification.label
+        synchronized(stateLock) {
+            preprocessed = preprocessor.process(
+                accel = accel,
+                accelAvailability = status.accelerometer,
+                gyro = gyro,
+                gyroAvailability = status.gyroscope,
+                gps = gps,
+                alpha = thresholds.smoothingAlpha,
+                speedWindowSeconds = thresholds.speedWindowSeconds,
+                nowMs = now,
+                updateAccel = source == SensorEventSource.ACCEL,
+                updateGyro = source == SensorEventSource.GYRO
             )
-            (listOf(entry) + _state.value.debugHistory).take(60)
-        } else {
-            _state.value.debugHistory
+
+            // Always evaluate the rule engine at full hardware sensor rate so zero impacts are missed.
+            evaluation = detector.evaluate(preprocessed, thresholds)
+            severity = severityEstimator.estimate(preprocessed, evaluation, thresholds)
+
+            if (source == SensorEventSource.ACCEL && preprocessed.accelAvailable) {
+                val samplePeak = preprocessed.peakAccelG
+                if (samplePeak > peakAccelG) peakAccelG = samplePeak
+                if (samplePeak > windowMaxAccelG) windowMaxAccelG = samplePeak
+            }
+            if (source == SensorEventSource.GYRO && preprocessed.gyroAvailable) {
+                val samplePeak = preprocessed.peakGyroDegSec
+                if (samplePeak > peakGyroDegSec) peakGyroDegSec = samplePeak
+                if (samplePeak > windowMaxGyroDegSec) windowMaxGyroDegSec = samplePeak
+            }
+
+            val classificationChanged = evaluation.classification != lastClassification
+            val isAccident = evaluation.classification == ActivityClassification.POSSIBLE_ACCIDENT
+            val uiIntervalElapsed = now - lastUiEmitMs >= UI_UPDATE_INTERVAL_MS
+
+            shouldEmitUi = isAccident || classificationChanged ||
+                source == SensorEventSource.STATUS || source == SensorEventSource.GPS || uiIntervalElapsed
+
+            if (shouldEmitUi) {
+                lastUiEmitMs = now
+                lastClassification = evaluation.classification
+
+                if (preprocessed.accelAvailable) {
+                    val graphMag = maxOf(preprocessed.accelMagnitudeG, windowMaxAccelG).toFloat()
+                    appendPoint(
+                        accelBuffer,
+                        SensorGraphPoint(
+                            timestampMs = now,
+                            x = preprocessed.accelXMs2,
+                            y = preprocessed.accelYMs2,
+                            z = preprocessed.accelZMs2,
+                            magnitude = graphMag
+                        )
+                    )
+                    windowMaxAccelG = 0.0
+                }
+
+                if (preprocessed.gyroAvailable) {
+                    val graphMag = maxOf(preprocessed.gyroMagnitudeDegSec, windowMaxGyroDegSec).toFloat()
+                    appendPoint(
+                        gyroBuffer,
+                        SensorGraphPoint(
+                            timestampMs = now,
+                            x = preprocessed.gyroXRadSec,
+                            y = preprocessed.gyroYRadSec,
+                            z = preprocessed.gyroZRadSec,
+                            magnitude = graphMag
+                        )
+                    )
+                    windowMaxGyroDegSec = 0.0
+                }
+
+                if (source == SensorEventSource.GPS && gps.speedKmh != null) {
+                    speedBuffer.addLast(now to gps.speedKmh.toFloat())
+                    while (speedBuffer.size > MAX_GRAPH_POINTS) speedBuffer.removeFirst()
+                }
+
+                val debugMinInterval = if (evaluation.classification == ActivityClassification.NORMAL) {
+                    DEBUG_NORMAL_INTERVAL_MS
+                } else {
+                    DEBUG_ELEVATED_INTERVAL_MS
+                }
+                val shouldLog = isAccident || classificationChanged || (now - lastDebugAppendMs >= debugMinInterval)
+                if (shouldLog) {
+                    lastDebugAppendMs = now
+                    val entry = DebugLogEntry(
+                        timestampMs = now,
+                        accelG = if (preprocessed.accelAvailable) maxOf(preprocessed.accelMagnitudeG, preprocessed.peakAccelG) else null,
+                        gyroDegSec = if (preprocessed.gyroAvailable) maxOf(preprocessed.gyroMagnitudeDegSec, preprocessed.peakGyroDegSec) else null,
+                        speedKmh = preprocessed.gps.speedKmh,
+                        classification = evaluation.classification,
+                        note = evaluation.triggeredConditions.firstOrNull()?.label ?: evaluation.classification.label
+                    )
+                    cachedDebugHistory = (listOf(entry) + cachedDebugHistory).take(60)
+                }
+
+                accelSnapshot = accelBuffer.toList()
+                gyroSnapshot = gyroBuffer.toList()
+                speedSnapshot = speedBuffer.toList()
+                peakAccelSnapshot = peakAccelG
+                peakGyroSnapshot = peakGyroDegSec
+                debugSnapshot = cachedDebugHistory
+            }
         }
 
-        _state.update {
-            it.copy(
-                hardwareStatus = status,
-                latestReading = preprocessed,
-                latestEvaluation = evaluation,
-                latestSeverity = severity,
-                debugHistory = updatedHistory
-            )
+        if (shouldEmitUi) {
+            _state.update {
+                it.copy(
+                    hardwareStatus = status,
+                    latestReading = preprocessed,
+                    latestEvaluation = evaluation,
+                    latestSeverity = severity,
+                    accelHistory = accelSnapshot ?: it.accelHistory,
+                    gyroHistory = gyroSnapshot ?: it.gyroHistory,
+                    speedHistory = speedSnapshot ?: it.speedHistory,
+                    sessionPeakAccelG = peakAccelSnapshot,
+                    sessionPeakGyroDegSec = peakGyroSnapshot,
+                    debugHistory = debugSnapshot ?: it.debugHistory
+                )
+            }
         }
 
         if (evaluation.classification == ActivityClassification.POSSIBLE_ACCIDENT &&
@@ -258,6 +410,13 @@ class MonitoringRuntime(
                 severityLabel = severity.level.label,
                 vibrate = alertVibrationEnabled
             )
+        }
+    }
+
+    private fun appendPoint(buffer: ArrayDeque<SensorGraphPoint>, point: SensorGraphPoint) {
+        buffer.addLast(point)
+        while (buffer.size > MAX_GRAPH_POINTS) {
+            buffer.removeFirst()
         }
     }
 }

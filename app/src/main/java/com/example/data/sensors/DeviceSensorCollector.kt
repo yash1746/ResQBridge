@@ -20,6 +20,13 @@ import com.example.domain.model.RawGyroSample
 import com.example.domain.model.SensorAvailability
 import com.example.domain.model.SensorHardwareStatus
 
+enum class SensorEventSource {
+    ACCEL,
+    GYRO,
+    GPS,
+    STATUS
+}
+
 /**
  * Collects live accelerometer, gyroscope, and GPS readings using native Android APIs only.
  * Gracefully reports missing hardware sensors or denied runtime permissions.
@@ -30,7 +37,8 @@ class DeviceSensorCollector(
         accel: RawAccelSample?,
         gyro: RawGyroSample?,
         gps: GpsReading,
-        status: SensorHardwareStatus
+        status: SensorHardwareStatus,
+        source: SensorEventSource
     ) -> Unit
 ) {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -55,7 +63,7 @@ class DeviceSensorCollector(
                         zMs2 = event.values[2],
                         timestampMs = now
                     )
-                    emitSnapshot()
+                    emitSnapshot(SensorEventSource.ACCEL)
                 }
                 Sensor.TYPE_GYROSCOPE -> {
                     latestGyro = RawGyroSample(
@@ -64,7 +72,7 @@ class DeviceSensorCollector(
                         zRadSec = event.values[2],
                         timestampMs = now
                     )
-                    emitSnapshot()
+                    emitSnapshot(SensorEventSource.GYRO)
                 }
             }
         }
@@ -82,16 +90,16 @@ class DeviceSensorCollector(
                 timestampMs = if (location.time > 0) location.time else System.currentTimeMillis(),
                 availability = SensorAvailability.AVAILABLE
             )
-            emitSnapshot()
+            emitSnapshot(SensorEventSource.GPS)
         }
 
         override fun onProviderEnabled(provider: String) {
-            emitSnapshot()
+            emitSnapshot(SensorEventSource.STATUS)
         }
 
         override fun onProviderDisabled(provider: String) {
             latestGps = GpsReading.unavailable(SensorAvailability.UNAVAILABLE)
-            emitSnapshot()
+            emitSnapshot(SensorEventSource.STATUS)
         }
 
         @Deprecated("Deprecated in Java")
@@ -189,7 +197,7 @@ class DeviceSensorCollector(
             latestGps = GpsReading.unavailable(SensorAvailability.PERMISSION_DENIED)
         }
 
-        emitSnapshot()
+        emitSnapshot(SensorEventSource.STATUS)
     }
 
     fun stop() {
@@ -197,6 +205,8 @@ class DeviceSensorCollector(
         isCollecting = false
         runCatching { sensorManager?.unregisterListener(sensorListener) }
         runCatching { locationManager?.removeUpdates(locationListener) }
+        latestAccel = null
+        latestGyro = null
     }
 
     @SuppressLint("MissingPermission")
@@ -226,7 +236,7 @@ class DeviceSensorCollector(
         }.getOrDefault(GpsReading.unavailable(SensorAvailability.UNAVAILABLE))
     }
 
-    private fun emitSnapshot() {
-        onDataTick(latestAccel, latestGyro, latestGps, checkHardwareStatus())
+    private fun emitSnapshot(source: SensorEventSource) {
+        onDataTick(latestAccel, latestGyro, latestGps, checkHardwareStatus(), source)
     }
 }

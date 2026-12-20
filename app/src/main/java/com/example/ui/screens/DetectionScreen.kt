@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.Refresh
@@ -45,13 +47,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.DetectionThresholds
 import com.example.domain.model.SpeedUnit
 import com.example.service.MonitoringState
-import com.example.ui.components.CenteredAnalogAxisBar
 import com.example.ui.components.ClassificationBadge
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GpsSpeedSparkline
+import com.example.ui.components.LiveSensorGraphCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SeverityBadge
 import com.example.ui.components.formatShortTime
@@ -66,7 +70,8 @@ fun DetectionScreen(
     speedUnit: SpeedUnit = SpeedUnit.KMH,
     onToggleMonitoring: (Boolean) -> Unit,
     onSaveThresholds: (DetectionThresholds) -> Unit,
-    onResetThresholds: () -> Unit
+    onResetThresholds: () -> Unit,
+    onResetPeaks: () -> Unit = {}
 ) {
     val reading = monitoringState.latestReading
     val eval = monitoringState.latestEvaluation
@@ -106,20 +111,26 @@ fun DetectionScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                         Text(
                             text = s.detectionTitle,
                             style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = s.detectionSubtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Button(
                         onClick = { onToggleMonitoring(!monitoringState.isMonitoringActive) },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         colors = if (monitoringState.isMonitoringActive) {
                             ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -131,15 +142,24 @@ fun DetectionScreen(
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             )
                         },
-                        modifier = Modifier.testTag("detection_toggle_button")
+                        modifier = Modifier
+                            .width(164.dp)
+                            .height(48.dp)
+                            .testTag("detection_toggle_button")
                     ) {
                         Icon(
                             imageVector = if (monitoringState.isMonitoringActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text(if (monitoringState.isMonitoringActive) s.stop else s.startMonitoring)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (monitoringState.isMonitoringActive) s.stop else s.startMonitoring,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -166,202 +186,106 @@ fun DetectionScreen(
                         Text(
                             text = eval.explanation,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            minLines = 2,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        if (eval.triggeredConditions.isNotEmpty()) {
-                            HorizontalDivider()
-                            eval.triggeredConditions.forEach { cond ->
+                        HorizontalDivider()
+                        // Reserve fixed slot for triggered condition summary so cards below never jump vertically.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(22.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            val topTrigger = eval.triggeredConditions.firstOrNull()
+                            if (topTrigger != null) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = cond.label,
+                                        text = if (eval.triggeredConditions.size > 1) {
+                                            "${topTrigger.label} (+${eval.triggeredConditions.size - 1})"
+                                        } else {
+                                            topTrigger.label
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = safety.warning
+                                        color = safety.warning,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                                     )
                                     Text(
-                                        text = "${cond.observedValue} (${cond.thresholdValue})",
+                                        text = "${topTrigger.observedValue} (${topTrigger.thresholdValue})",
                                         style = TelemetryTextStyle.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize),
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
                                     )
                                 }
-                            }
-                        }
-                        Text(
-                            text = "${reading.reliableStreamCount}/3 • ${if (eval.inCooldown) "${eval.cooldownRemainingSeconds}s" else s.ready}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // Accelerometer Card (Digital + Analog Centered Linear Bars)
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Sensors,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = s.accelSmoothed,
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                            }
-                            Text(
-                                text = if (reading.accelAvailable) {
-                                    String.format(Locale.US, "%.2f g", reading.accelMagnitudeG)
-                                } else {
-                                    "N/A"
-                                },
-                                style = TelemetryTextStyle,
-                                color = if (reading.accelAvailable && reading.accelMagnitudeG >= thresholds.accelThresholdG) {
-                                    safety.critical
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                }
-                            )
-                        }
-
-                        CenteredAnalogAxisBar(
-                            axisLabel = "X",
-                            value = reading.accelXMs2,
-                            unit = "m/s²",
-                            maxAbsValue = 30f,
-                            available = reading.accelAvailable,
-                            barColor = MaterialTheme.colorScheme.primary
-                        )
-                        CenteredAnalogAxisBar(
-                            axisLabel = "Y",
-                            value = reading.accelYMs2,
-                            unit = "m/s²",
-                            maxAbsValue = 30f,
-                            available = reading.accelAvailable,
-                            barColor = MaterialTheme.colorScheme.tertiary
-                        )
-                        CenteredAnalogAxisBar(
-                            axisLabel = "Z",
-                            value = reading.accelZMs2,
-                            unit = "m/s²",
-                            maxAbsValue = 30f,
-                            available = reading.accelAvailable,
-                            barColor = MaterialTheme.colorScheme.secondary
-                        )
-                        Text(
-                            text = if (reading.accelAvailable) {
-                                String.format(
-                                    Locale.US,
-                                    "Magnitude: %.2f m/s² • Threshold: ≥ %.2f g",
-                                    reading.accelMagnitudeMs2,
-                                    thresholds.accelThresholdG
-                                )
                             } else {
-                                "Accelerometer unavailable or monitoring paused."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                                Text(
+                                    text = "${reading.reliableStreamCount}/3 • ${if (eval.inCooldown) "${eval.cooldownRemainingSeconds}s" else s.ready}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // Gyroscope Card (Digital + Analog Centered Linear Bars)
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Speed,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = s.gyroSmoothed,
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                            }
-                            Text(
-                                text = if (reading.gyroAvailable) {
-                                    String.format(Locale.US, "%.1f °/s", reading.gyroMagnitudeDegSec)
-                                } else {
-                                    "N/A"
-                                },
-                                style = TelemetryTextStyle,
-                                color = if (reading.gyroAvailable && reading.gyroMagnitudeDegSec >= thresholds.gyroThresholdDegPerSec) {
-                                    safety.critical
-                                } else {
-                                    MaterialTheme.colorScheme.tertiary
-                                }
-                            )
-                        }
+            // Accelerometer Live Graph Card (Total g vs Threshold + 3-Axis waveform)
+            item(key = "accel_graph_card") {
+                LiveSensorGraphCard(
+                    title = s.accelSmoothed,
+                    icon = Icons.Outlined.Sensors,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    available = reading.accelAvailable,
+                    history = monitoringState.accelHistory,
+                    liveMagnitude = maxOf(reading.accelMagnitudeG, reading.peakAccelG),
+                    magnitudeUnit = "g",
+                    magnitudeDecimals = 2,
+                    thresholdValue = thresholds.accelThresholdG,
+                    baseMaxMagnitude = 5f,
+                    baseAxisRange = 20f,
+                    axisUnit = "m/s²",
+                    xValue = reading.accelXMs2,
+                    yValue = reading.accelYMs2,
+                    zValue = reading.accelZMs2,
+                    sessionPeak = monitoringState.sessionPeakAccelG,
+                    emptyHint = if (monitoringState.isMonitoringActive) s.ready else s.noSamplesTitle,
+                    testTagPrefix = "accel_graph",
+                    onResetPeak = onResetPeaks
+                )
+            }
 
-                        CenteredAnalogAxisBar(
-                            axisLabel = "X",
-                            value = reading.gyroXRadSec,
-                            unit = "rad/s",
-                            maxAbsValue = 10f,
-                            available = reading.gyroAvailable,
-                            barColor = MaterialTheme.colorScheme.primary
-                        )
-                        CenteredAnalogAxisBar(
-                            axisLabel = "Y",
-                            value = reading.gyroYRadSec,
-                            unit = "rad/s",
-                            maxAbsValue = 10f,
-                            available = reading.gyroAvailable,
-                            barColor = MaterialTheme.colorScheme.tertiary
-                        )
-                        CenteredAnalogAxisBar(
-                            axisLabel = "Z",
-                            value = reading.gyroZRadSec,
-                            unit = "rad/s",
-                            maxAbsValue = 10f,
-                            available = reading.gyroAvailable,
-                            barColor = MaterialTheme.colorScheme.secondary
-                        )
-                        Text(
-                            text = "Threshold: ≥ ${String.format(Locale.US, "%.0f", thresholds.gyroThresholdDegPerSec)} °/s angular velocity",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+            // Gyroscope Live Graph Card (Total °/s vs Threshold + 3-Axis waveform)
+            item(key = "gyro_graph_card") {
+                LiveSensorGraphCard(
+                    title = s.gyroSmoothed,
+                    icon = Icons.Outlined.Speed,
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    available = reading.gyroAvailable,
+                    history = monitoringState.gyroHistory,
+                    liveMagnitude = maxOf(reading.gyroMagnitudeDegSec, reading.peakGyroDegSec),
+                    magnitudeUnit = "°/s",
+                    magnitudeDecimals = 0,
+                    thresholdValue = thresholds.gyroThresholdDegPerSec,
+                    baseMaxMagnitude = 300f,
+                    baseAxisRange = 6f,
+                    axisUnit = "rad/s",
+                    xValue = reading.gyroXRadSec,
+                    yValue = reading.gyroYRadSec,
+                    zValue = reading.gyroZRadSec,
+                    sessionPeak = monitoringState.sessionPeakGyroDegSec,
+                    emptyHint = if (monitoringState.isMonitoringActive) s.ready else s.noSamplesTitle,
+                    testTagPrefix = "gyro_graph",
+                    onResetPeak = onResetPeaks
+                )
             }
 
             // GPS Telemetry Card
@@ -395,9 +319,14 @@ fun DetectionScreen(
                             Text(
                                 text = reading.gps.availability.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                         }
+                        GpsSpeedSparkline(
+                            samples = monitoringState.speedHistory,
+                            accentColor = MaterialTheme.colorScheme.primary
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -588,16 +517,25 @@ fun DetectionScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = "${formatShortTime(entry.timestampMs)} • ${entry.note}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "A: ${entry.accelG?.let { String.format(Locale.US, "%.2fg", it) } ?: "N/A"}  G: ${entry.gyroDegSec?.let { String.format(Locale.US, "%.0f°/s", it) } ?: "N/A"}  V: ${entry.speedKmh?.let { speedUnit.formatSpeed(it, 1) } ?: "N/A"}",
                                     style = TelemetryTextStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             ClassificationBadge(entry.classification)

@@ -37,7 +37,9 @@ class SensorPreprocessor {
         gps: GpsReading,
         alpha: Double,
         speedWindowSeconds: Int,
-        nowMs: Long
+        nowMs: Long,
+        updateAccel: Boolean = true,
+        updateGyro: Boolean = true
     ): PreprocessedReading {
         val clampedAlpha = alpha.coerceIn(0.05, 0.95).toFloat()
 
@@ -47,11 +49,23 @@ class SensorPreprocessor {
         val az: Float
         val accelMagMs2: Float
         val accelMagG: Double
+        val rawPeakAccelG: Double
 
         if (accelValid && accel != null) {
-            ax = ema(smoothedAx, accel.xMs2, clampedAlpha).also { smoothedAx = it }
-            ay = ema(smoothedAy, accel.yMs2, clampedAlpha).also { smoothedAy = it }
-            az = ema(smoothedAz, accel.zMs2, clampedAlpha).also { smoothedAz = it }
+            if (updateAccel) {
+                ax = ema(smoothedAx, accel.xMs2, clampedAlpha).also { smoothedAx = it }
+                ay = ema(smoothedAy, accel.yMs2, clampedAlpha).also { smoothedAy = it }
+                az = ema(smoothedAz, accel.zMs2, clampedAlpha).also { smoothedAz = it }
+                val rawMagMs2 = sqrt(
+                    (accel.xMs2 * accel.xMs2 + accel.yMs2 * accel.yMs2 + accel.zMs2 * accel.zMs2).toDouble()
+                )
+                rawPeakAccelG = rawMagMs2 / STANDARD_GRAVITY
+            } else {
+                ax = smoothedAx ?: accel.xMs2
+                ay = smoothedAy ?: accel.yMs2
+                az = smoothedAz ?: accel.zMs2
+                rawPeakAccelG = sqrt((ax * ax + ay * ay + az * az).toDouble()) / STANDARD_GRAVITY
+            }
             accelMagMs2 = sqrt((ax * ax + ay * ay + az * az).toDouble()).toFloat()
             accelMagG = accelMagMs2 / STANDARD_GRAVITY
         } else {
@@ -60,6 +74,7 @@ class SensorPreprocessor {
             az = 0f
             accelMagMs2 = 0f
             accelMagG = 0.0
+            rawPeakAccelG = 0.0
         }
 
         val gyroValid = gyro != null && gyroAvailability == SensorAvailability.AVAILABLE
@@ -67,11 +82,23 @@ class SensorPreprocessor {
         val gy: Float
         val gz: Float
         val gyroMagDegSec: Double
+        val rawPeakGyroDegSec: Double
 
         if (gyroValid && gyro != null) {
-            gx = ema(smoothedGx, gyro.xRadSec, clampedAlpha).also { smoothedGx = it }
-            gy = ema(smoothedGy, gyro.yRadSec, clampedAlpha).also { smoothedGy = it }
-            gz = ema(smoothedGz, gyro.zRadSec, clampedAlpha).also { smoothedGz = it }
+            if (updateGyro) {
+                gx = ema(smoothedGx, gyro.xRadSec, clampedAlpha).also { smoothedGx = it }
+                gy = ema(smoothedGy, gyro.yRadSec, clampedAlpha).also { smoothedGy = it }
+                gz = ema(smoothedGz, gyro.zRadSec, clampedAlpha).also { smoothedGz = it }
+                val rawMagRad = sqrt(
+                    (gyro.xRadSec * gyro.xRadSec + gyro.yRadSec * gyro.yRadSec + gyro.zRadSec * gyro.zRadSec).toDouble()
+                )
+                rawPeakGyroDegSec = rawMagRad * RAD_TO_DEG
+            } else {
+                gx = smoothedGx ?: gyro.xRadSec
+                gy = smoothedGy ?: gyro.yRadSec
+                gz = smoothedGz ?: gyro.zRadSec
+                rawPeakGyroDegSec = sqrt((gx * gx + gy * gy + gz * gz).toDouble()) * RAD_TO_DEG
+            }
             val gyroMagRad = sqrt((gx * gx + gy * gy + gz * gz).toDouble())
             gyroMagDegSec = gyroMagRad * RAD_TO_DEG
         } else {
@@ -79,6 +106,7 @@ class SensorPreprocessor {
             gy = 0f
             gz = 0f
             gyroMagDegSec = 0.0
+            rawPeakGyroDegSec = 0.0
         }
 
         val speedDrop = computeSpeedDrop(gps, speedWindowSeconds, nowMs)
@@ -103,7 +131,9 @@ class SensorPreprocessor {
             gyroMagnitudeDegSec = gyroMagDegSec,
             gps = gps,
             speedDropKmhInWindow = speedDrop,
-            reliableStreamCount = reliableStreams
+            reliableStreamCount = reliableStreams,
+            peakAccelG = maxOf(accelMagG, rawPeakAccelG),
+            peakGyroDegSec = maxOf(gyroMagDegSec, rawPeakGyroDegSec)
         )
     }
 

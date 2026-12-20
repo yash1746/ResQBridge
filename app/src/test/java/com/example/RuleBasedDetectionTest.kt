@@ -146,6 +146,49 @@ class RuleBasedDetectionTest {
         )
         // EMA smoothing prevents single noisy spike from jumping straight to ~4.08g
         assertTrue(second.accelMagnitudeG < 2.5)
+        // Raw peak preserves the actual shock magnitude for rule evaluation
+        assertTrue(second.peakAccelG > 4.0)
         assertEquals(40.0, second.speedDropKmhInWindow ?: -1.0, 0.01)
+    }
+
+    @Test
+    fun shortImpactSpikeReboundWithRotationTriggersPossibleAccident() {
+        val engine = RuleBasedDetectionEngine()
+        // Initial sharp impact spike (indoors, no GPS)
+        val spike = engine.evaluate(
+            sampleReading(timestampMs = 5_000L, accelG = 1.6, gyroDegSec = 25.0, gpsAvailable = false)
+                .copy(peakAccelG = 3.8),
+            defaultThresholds
+        )
+        assertEquals(ActivityClassification.SUSPICIOUS, spike.classification)
+
+        // Next sample rebounds below threshold while gyroscope peaks within 650ms impulse window
+        val rotation = engine.evaluate(
+            sampleReading(timestampMs = 5_100L, accelG = 1.1, gyroDegSec = 60.0, gpsAvailable = false)
+                .copy(peakGyroDegSec = 250.0),
+            defaultThresholds
+        )
+        assertEquals(ActivityClassification.SUSPICIOUS, rotation.classification)
+        assertEquals(2, rotation.triggeredConditions.size)
+
+        // Still within impulse correlation window after sustainWindowMillis (250ms)
+        val confirmed = engine.evaluate(
+            sampleReading(timestampMs = 5_380L, accelG = 1.0, gyroDegSec = 10.0, gpsAvailable = false),
+            defaultThresholds
+        )
+        assertEquals(ActivityClassification.POSSIBLE_ACCIDENT, confirmed.classification)
+        assertNotNull(confirmed.eventId)
+    }
+
+    @Test
+    fun severeSingleSensorShockTriggersImmediatelyIndoors() {
+        val engine = RuleBasedDetectionEngine()
+        val eval = engine.evaluate(
+            sampleReading(timestampMs = 8_000L, accelG = 1.8, gyroDegSec = 15.0, gpsAvailable = false)
+                .copy(peakAccelG = 7.0),
+            defaultThresholds
+        )
+        assertEquals(ActivityClassification.POSSIBLE_ACCIDENT, eval.classification)
+        assertNotNull(eval.eventId)
     }
 }

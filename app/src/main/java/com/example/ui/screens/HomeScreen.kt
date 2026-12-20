@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Call
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.EmergencyContactEntity
 import com.example.data.local.IncidentEntity
@@ -180,6 +183,9 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -203,7 +209,9 @@ fun HomeScreen(
                                 Text(
                                     text = if (monitoringState.isMonitoringActive) s.monitoringActive else s.monitoringInactive,
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             ClassificationBadge(monitoringState.latestEvaluation.classification)
@@ -226,6 +234,8 @@ fun HomeScreen(
                         ) {
                             Button(
                                 onClick = { onToggleMonitoring(!monitoringState.isMonitoringActive) },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                 colors = if (monitoringState.isMonitoringActive) {
                                     ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -239,7 +249,7 @@ fun HomeScreen(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(50.dp)
+                                    .height(52.dp)
                                     .testTag("toggle_monitoring_button")
                             ) {
                                 Icon(
@@ -247,18 +257,27 @@ fun HomeScreen(
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp)
                                 )
-                                Spacer(modifier = Modifier.size(6.dp))
-                                Text(if (monitoringState.isMonitoringActive) s.stop else s.startMonitoring)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (monitoringState.isMonitoringActive) s.stop else s.startMonitoring,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             Button(
                                 onClick = onOpenDetection,
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(0.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                                 ),
                                 modifier = Modifier
-                                    .height(50.dp)
+                                    .width(56.dp)
+                                    .height(52.dp)
                                     .testTag("open_detection_console_button")
                             ) {
                                 Icon(
@@ -388,7 +407,9 @@ fun HomeScreen(
                         Text(
                             text = monitoringState.latestEvaluation.explanation,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            minLines = 2,
+                            maxLines = 2
                         )
                     }
                 }

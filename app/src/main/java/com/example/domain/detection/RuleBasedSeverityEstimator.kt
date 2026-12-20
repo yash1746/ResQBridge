@@ -41,8 +41,8 @@ class RuleBasedSeverityEstimator : SeverityEstimator {
         }
 
         var score = 0
-        val accelG = reading.accelMagnitudeG
-        val gyroDeg = reading.gyroMagnitudeDegSec
+        val accelG = maxOf(reading.accelMagnitudeG, reading.peakAccelG)
+        val gyroDeg = maxOf(reading.gyroMagnitudeDegSec, reading.peakGyroDegSec)
         val speedDrop = reading.speedDropKmhInWindow
 
         when {

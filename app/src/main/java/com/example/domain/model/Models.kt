@@ -113,6 +113,14 @@ data class GpsReading(
     }
 }
 
+data class SensorGraphPoint(
+    val timestampMs: Long,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val magnitude: Float
+)
+
 data class PreprocessedReading(
     val timestampMs: Long,
     val accelAvailable: Boolean,
@@ -128,7 +136,9 @@ data class PreprocessedReading(
     val gyroMagnitudeDegSec: Double,
     val gps: GpsReading,
     val speedDropKmhInWindow: Double?,
-    val reliableStreamCount: Int
+    val reliableStreamCount: Int,
+    val peakAccelG: Double = accelMagnitudeG,
+    val peakGyroDegSec: Double = gyroMagnitudeDegSec
 ) {
     companion object {
         val EMPTY = PreprocessedReading(
@@ -146,7 +156,9 @@ data class PreprocessedReading(
             gyroMagnitudeDegSec = 0.0,
             gps = GpsReading.unavailable(),
             speedDropKmhInWindow = null,
-            reliableStreamCount = 0
+            reliableStreamCount = 0,
+            peakAccelG = 0.0,
+            peakGyroDegSec = 0.0
         )
     }
 }

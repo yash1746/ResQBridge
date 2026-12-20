@@ -370,7 +370,8 @@ fun ResQAppShell(
                             speedUnit = appPreferences.speedUnit,
                             onToggleMonitoring = requestToggleMonitoring,
                             onSaveThresholds = viewModel::saveThresholds,
-                            onResetThresholds = viewModel::resetThresholds
+                            onResetThresholds = viewModel::resetThresholds,
+                            onResetPeaks = viewModel::resetSessionPeaks
                         )
                     }
 
