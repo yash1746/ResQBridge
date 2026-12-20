@@ -6,7 +6,7 @@ import com.example.data.local.UserPreferences
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.IncidentRepository
 import com.example.data.sync.IncidentSyncGateway
-import com.example.data.sync.LocalOnlySyncGateway
+import com.example.data.sync.SupabaseIncidentSyncGateway
 import com.example.service.MonitoringRuntime
 import com.example.service.NotificationHelper
 
@@ -30,7 +30,7 @@ class ResQBridgeApp : Application() {
 
         database = ResQDatabase.getInstance(this)
         preferences = UserPreferences(this)
-        syncGateway = LocalOnlySyncGateway()
+        syncGateway = SupabaseIncidentSyncGateway()
 
         authRepository = AuthRepository(
             userDao = database.userDao(),
@@ -44,7 +44,8 @@ class ResQBridgeApp : Application() {
             vehicleDao = database.vehicleDao(),
             contactDao = database.emergencyContactDao(),
             preferences = preferences,
-            syncGateway = syncGateway
+            syncGateway = syncGateway,
+            userDao = database.userDao()
         )
         monitoringRuntime = MonitoringRuntime(
             context = this,

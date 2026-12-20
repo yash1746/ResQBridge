@@ -4,6 +4,8 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,8 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -32,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,25 +49,41 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.IncidentEntity
 import com.example.domain.model.ConfirmationStatus
 import com.example.domain.model.DetectionSource
+import com.example.domain.model.ResponseStatus
+import com.example.domain.model.SyncStatus
 import com.example.ui.components.IncidentLifecycleTimeline
+import com.example.ui.components.PortalResponseBadge
 import com.example.ui.components.SeverityBadge
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.components.formatTimestamp
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.LocalScreenStrings
 import com.example.ui.theme.TelemetryTextStyle
+import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IncidentDetailScreen(
     incident: IncidentEntity?,
     onBack: () -> Unit,
-    onDeleteIncident: (String) -> Unit = {}
+    onDeleteIncident: (String) -> Unit = {},
+    onRetrySync: (String) -> Unit = {},
+    onRefreshStatus: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val s = LocalScreenStrings.current
     val appStrings = LocalAppStrings.current
     var showJsonDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(incident?.incidentId, incident?.syncStatus) {
+        val current = incident ?: return@LaunchedEffect
+        if (current.syncStatus != SyncStatus.SYNCED_BACKEND_ACK.name) return@LaunchedEffect
+        while (true) {
+            onRefreshStatus(current.incidentId, true)
+            delay(10_000L)
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -151,9 +172,17 @@ fun IncidentDetailScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 SeverityBadge(incident.estimatedSeverity)
                                 SyncStatusBadge(incident.syncStatus)
+                                PortalResponseBadge(
+                                    syncStatusName = incident.syncStatus,
+                                    responseStatusName = incident.responseStatus,
+                                    confirmationStatusName = incident.confirmationStatus
+                                )
                             }
                             DetailRow(s.detectedAt, formatTimestamp(incident.detectedAtMs))
                             DetailRow(s.source, sourceLabel)
@@ -167,6 +196,29 @@ fun IncidentDetailScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (incident.syncStatus == SyncStatus.LOCAL_ONLY_PENDING_SYNC.name) {
+                                OutlinedButton(
+                                    onClick = { onRetrySync(incident.incidentId) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("retry_sync_incident_button")
+                                ) {
+                                    Icon(Icons.Outlined.CloudUpload, contentDescription = null)
+                                    Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                                    Text("Sync to Portal")
+                                }
+                            } else if (incident.syncStatus == SyncStatus.SYNCED_BACKEND_ACK.name) {
+                                OutlinedButton(
+                                    onClick = { onRefreshStatus(incident.incidentId, false) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("refresh_portal_status_button")
+                                ) {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = null)
+                                    Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                                    Text("Refresh Status from Portal")
+                                }
+                            }
                         }
                     }
                 }
@@ -194,7 +246,9 @@ fun IncidentDetailScreen(
                             IncidentLifecycleTimeline(
                                 detectedAtMs = incident.detectedAtMs,
                                 queuedAtMs = incident.queuedAtMs,
-                                confirmationStatusName = incident.confirmationStatus
+                                confirmationStatusName = incident.confirmationStatus,
+                                syncStatusName = incident.syncStatus,
+                                responseStatusName = incident.responseStatus
                             )
                         }
                     }

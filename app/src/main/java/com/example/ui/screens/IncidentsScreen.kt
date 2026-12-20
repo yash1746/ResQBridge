@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,13 +19,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +50,7 @@ import com.example.domain.model.ConfirmationStatus
 import com.example.domain.model.DetectionSource
 import com.example.domain.model.SyncStatus
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PortalResponseBadge
 import com.example.ui.components.SeverityBadge
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.components.formatTimestamp
@@ -57,18 +64,29 @@ private enum class IncidentFilter(val label: String) {
     SAFE_DISMISSED("Safe / Dismissed")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IncidentsScreen(
     incidents: List<IncidentEntity>,
     onOpenIncident: (String) -> Unit,
     onDeleteIncident: (String) -> Unit = {},
-    onDeleteAllIncidents: () -> Unit = {}
+    onDeleteAllIncidents: () -> Unit = {},
+    onSyncAllPending: () -> Unit = {},
+    onRefreshStatuses: (Boolean) -> Unit = {}
 ) {
     var selectedFilter by remember { mutableStateOf(IncidentFilter.ALL) }
     var incidentToDelete by remember { mutableStateOf<IncidentEntity?>(null) }
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     val s = LocalScreenStrings.current
     val appStrings = LocalAppStrings.current
+
+    LaunchedEffect(Unit) {
+        onRefreshStatuses(true)
+    }
+
+    val pendingCount = remember(incidents) {
+        incidents.count { it.syncStatus == SyncStatus.LOCAL_ONLY_PENDING_SYNC.name }
+    }
 
     val filtered = remember(incidents, selectedFilter) {
         when (selectedFilter) {
@@ -110,25 +128,53 @@ fun IncidentsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (incidents.isNotEmpty()) {
-                        TextButton(
-                            onClick = { showDeleteAllDialog = true },
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            modifier = Modifier.testTag("delete_all_incidents_button")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onRefreshStatuses(false) },
+                            modifier = Modifier.testTag("refresh_incidents_status_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.DeleteSweep,
-                                contentDescription = "Delete all history"
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Refresh status from portal"
                             )
-                            Spacer(modifier = Modifier.padding(horizontal = 2.dp))
-                            Text("Clear All", maxLines = 1)
+                        }
+                        if (incidents.isNotEmpty()) {
+                            TextButton(
+                                onClick = { showDeleteAllDialog = true },
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                modifier = Modifier.testTag("delete_all_incidents_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteSweep,
+                                    contentDescription = "Delete all history"
+                                )
+                                Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+                                Text("Clear All", maxLines = 1)
+                            }
                         }
                     }
                 }
             }
 
+            if (pendingCount > 0) {
+                item {
+                    FilledTonalButton(
+                        onClick = onSyncAllPending,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_all_pending_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudUpload,
+                            contentDescription = null
+                        )
+                        Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                        Text("Sync Pending ($pendingCount) to Supabase Portal")
+                    }
+                }
+            }
 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -221,12 +267,18 @@ fun IncidentsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 SeverityBadge(incident.estimatedSeverity)
                                 SyncStatusBadge(incident.syncStatus)
+                                PortalResponseBadge(
+                                    syncStatusName = incident.syncStatus,
+                                    responseStatusName = incident.responseStatus,
+                                    confirmationStatusName = incident.confirmationStatus
+                                )
                             }
                         }
                     }

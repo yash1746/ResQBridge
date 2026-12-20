@@ -1,5 +1,7 @@
 package com.example.data.sync
 
+import com.example.data.local.IncidentEntity
+import com.example.data.local.UserEntity
 import com.example.domain.model.IncidentPacketDto
 import com.example.domain.model.ResponseStatus
 import com.example.domain.model.SyncStatus
@@ -36,6 +38,20 @@ data class BackendStatusDto(
     val updated_at_iso: String
 )
 
+data class RemoteIncidentStatus(
+    val incidentId: String,
+    val overallStatus: String,
+    val estimatedSeverity: String,
+    val requestedResourceType: String,
+    val updatedAtIso: String
+)
+
+sealed interface StatusFetchResult {
+    data class Success(val statuses: List<RemoteIncidentStatus>) : StatusFetchResult
+    data class Skipped(val reason: String) : StatusFetchResult
+    data class Failed(val reason: String) : StatusFetchResult
+}
+
 sealed interface SyncResult {
     data class QueuedLocally(val message: String) : SyncResult
     data class Acknowledged(val receivedAtIso: String, val responseStatus: ResponseStatus) : SyncResult
@@ -45,6 +61,9 @@ sealed interface SyncResult {
 interface IncidentSyncGateway {
     val isRemoteBackendConnected: Boolean
     suspend fun submitOrQueue(packet: IncidentPacketDto): SyncResult
+    suspend fun syncIncident(incident: IncidentEntity, user: UserEntity?): SyncResult
+    suspend fun fetchIncidentStatuses(incidentIds: List<String>): StatusFetchResult =
+        StatusFetchResult.Skipped("Remote status sync is not configured.")
     fun initialSyncStatus(): SyncStatus
 }
 
@@ -57,7 +76,13 @@ class LocalOnlySyncGateway : IncidentSyncGateway {
 
     override suspend fun submitOrQueue(packet: IncidentPacketDto): SyncResult {
         return SyncResult.QueuedLocally(
-            "Stored locally on device. Pending sync when a FastAPI backend is configured."
+            "Stored locally on device. Pending sync when a backend is configured."
+        )
+    }
+
+    override suspend fun syncIncident(incident: IncidentEntity, user: UserEntity?): SyncResult {
+        return SyncResult.QueuedLocally(
+            "Stored locally on device. Pending sync when a backend is configured."
         )
     }
 

@@ -382,7 +382,9 @@ fun ResQAppShell(
                             incidents = incidents,
                             onOpenIncident = { id -> navController.navigate("incident_detail/$id") },
                             onDeleteIncident = viewModel::deleteIncident,
-                            onDeleteAllIncidents = viewModel::deleteAllIncidents
+                            onDeleteAllIncidents = viewModel::deleteAllIncidents,
+                            onSyncAllPending = viewModel::syncAllPendingIncidents,
+                            onRefreshStatuses = viewModel::refreshAllIncidentStatuses
                         )
                     }
 
@@ -438,7 +440,9 @@ fun ResQAppShell(
                         IncidentDetailScreen(
                             incident = incident,
                             onBack = { navController.popBackStack() },
-                            onDeleteIncident = viewModel::deleteIncident
+                            onDeleteIncident = viewModel::deleteIncident,
+                            onRetrySync = viewModel::retrySyncIncident,
+                            onRefreshStatus = viewModel::refreshIncidentStatus
                         )
                     }
                 }

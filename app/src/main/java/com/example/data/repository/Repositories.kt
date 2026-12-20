@@ -12,6 +12,9 @@ import com.example.data.local.UserPreferences
 import com.example.data.local.VehicleDao
 import com.example.data.local.VehicleEntity
 import com.example.data.sync.IncidentSyncGateway
+import com.example.data.sync.RemoteIncidentStatus
+import com.example.data.sync.StatusFetchResult
+import com.example.data.sync.SyncResult
 import com.example.domain.detection.IncidentPacketBuilder
 import com.example.domain.model.ConfirmationStatus
 import com.example.domain.model.DetectionEvaluation
@@ -435,8 +438,12 @@ class IncidentRepository(
     private val vehicleDao: VehicleDao,
     private val contactDao: EmergencyContactDao,
     private val preferences: UserPreferences,
-    private val syncGateway: IncidentSyncGateway
+    private val syncGateway: IncidentSyncGateway,
+    private val userDao: UserDao? = null
 ) {
+    val isRemoteSyncConfigured: Boolean
+        get() = syncGateway.isRemoteBackendConnected
+
     fun observeForUser(userId: String): Flow<List<IncidentEntity>> =
         incidentDao.observeForUser(userId)
 
@@ -461,6 +468,7 @@ class IncidentRepository(
         isTestEvent: Boolean = false
     ): IncidentEntity? = withContext(Dispatchers.IO) {
         val userId = preferences.activeUserId.firstOrNull() ?: return@withContext null
+        val user = userDao?.getById(userId)
         val vehicle = vehicleDao.getForUser(userId)
         val contact = contactDao.getPrimaryForUser(userId)
 
@@ -494,7 +502,14 @@ class IncidentRepository(
             isTestEvent = isTestEvent
         )
         incidentDao.insertIfAbsent(entity)
-        entity
+
+        // Automatically upload non-dismissed incidents to Supabase; safe dismissals stay local.
+        if (confirmationStatus != ConfirmationStatus.SAFE) {
+            val (updated, _) = attemptRemoteSync(entity, user)
+            updated
+        } else {
+            entity
+        }
     }
 
     suspend fun triggerManualSos(
@@ -503,6 +518,7 @@ class IncidentRepository(
         hazardInfo: String
     ): IncidentEntity? = withContext(Dispatchers.IO) {
         val userId = preferences.activeUserId.firstOrNull() ?: return@withContext null
+        val user = userDao?.getById(userId)
         val vehicle = vehicleDao.getForUser(userId)
         val contact = contactDao.getPrimaryForUser(userId)
         val incidentId = "SOS-${UUID.randomUUID().toString().take(8).uppercase(Locale.US)}"
@@ -533,7 +549,128 @@ class IncidentRepository(
             responseStatus = ResponseStatus.QUEUED_LOCAL
         )
         incidentDao.insertIfAbsent(entity)
-        entity
+        val (updated, _) = attemptRemoteSync(entity, user)
+        updated
+    }
+
+    suspend fun retrySyncIncident(incidentId: String): SyncResult = withContext(Dispatchers.IO) {
+        val entity = incidentDao.getById(incidentId)
+            ?: return@withContext SyncResult.Failed("Incident record not found.")
+        val user = userDao?.getById(entity.userId)
+        val (_, result) = attemptRemoteSync(entity, user)
+        result
+    }
+
+    suspend fun syncAllPendingIncidents(): Triple<Int, Int, String?> = withContext(Dispatchers.IO) {
+        val userId = preferences.activeUserId.firstOrNull() ?: return@withContext Triple(0, 0, null)
+        val user = userDao?.getById(userId)
+        val pending = incidentDao.observeForUser(userId).firstOrNull()
+            .orEmpty()
+            .filter { it.syncStatus == SyncStatus.LOCAL_ONLY_PENDING_SYNC.name }
+        var synced = 0
+        var failed = 0
+        var firstError: String? = null
+        for (entity in pending) {
+            val (_, result) = attemptRemoteSync(entity, user)
+            when (result) {
+                is SyncResult.Acknowledged -> synced++
+                is SyncResult.QueuedLocally -> {
+                    failed++
+                    if (firstError == null) firstError = result.message
+                }
+                is SyncResult.Failed -> {
+                    failed++
+                    if (firstError == null) firstError = result.reason
+                }
+            }
+        }
+        Triple(synced, failed, firstError)
+    }
+
+    private suspend fun attemptRemoteSync(
+        entity: IncidentEntity,
+        user: UserEntity?
+    ): Pair<IncidentEntity, SyncResult> {
+        val result = syncGateway.syncIncident(entity, user)
+        return when (result) {
+            is SyncResult.Acknowledged -> {
+                val updated = entity.copy(
+                    syncStatus = SyncStatus.SYNCED_BACKEND_ACK.name,
+                    responseStatus = result.responseStatus.name
+                )
+                incidentDao.update(updated)
+                updated to result
+            }
+            is SyncResult.QueuedLocally, is SyncResult.Failed -> entity to result
+        }
+    }
+
+    suspend fun refreshIncidentStatusFromPortal(incidentId: String): StatusFetchResult =
+        withContext(Dispatchers.IO) {
+            val existing = incidentDao.getById(incidentId)
+                ?: return@withContext StatusFetchResult.Skipped("Incident not found.")
+            if (existing.syncStatus != SyncStatus.SYNCED_BACKEND_ACK.name) {
+                return@withContext StatusFetchResult.Skipped("Sync this incident to the portal first.")
+            }
+            when (val result = syncGateway.fetchIncidentStatuses(listOf(incidentId))) {
+                is StatusFetchResult.Success -> {
+                    result.statuses.firstOrNull { it.incidentId == incidentId }?.let { remote ->
+                        applyRemoteStatus(existing, remote)
+                    }
+                    result
+                }
+                is StatusFetchResult.Skipped, is StatusFetchResult.Failed -> result
+            }
+        }
+
+    suspend fun refreshAllSyncedIncidents(): StatusFetchResult = withContext(Dispatchers.IO) {
+        val userId = preferences.activeUserId.firstOrNull()
+            ?: return@withContext StatusFetchResult.Skipped("No active user.")
+        val synced = incidentDao.observeForUser(userId).firstOrNull()
+            .orEmpty()
+            .filter { it.syncStatus == SyncStatus.SYNCED_BACKEND_ACK.name }
+        if (synced.isEmpty()) {
+            return@withContext StatusFetchResult.Success(emptyList())
+        }
+        when (val result = syncGateway.fetchIncidentStatuses(synced.map { it.incidentId })) {
+            is StatusFetchResult.Success -> {
+                val byId = synced.associateBy { it.incidentId }
+                for (remote in result.statuses) {
+                    val local = byId[remote.incidentId] ?: continue
+                    applyRemoteStatus(local, remote)
+                }
+                result
+            }
+            is StatusFetchResult.Skipped, is StatusFetchResult.Failed -> result
+        }
+    }
+
+    private suspend fun applyRemoteStatus(
+        local: IncidentEntity,
+        remote: RemoteIncidentStatus
+    ) {
+        val mappedResponseStatus = when (remote.overallStatus.lowercase(Locale.US)) {
+            "resolved" -> ResponseStatus.RESOLVED.name
+            "cancelled" -> ResponseStatus.DISMISSED_SAFE.name
+            "active" -> ResponseStatus.RECEIVED_BY_BACKEND.name
+            else -> local.responseStatus
+        }
+        val mappedSeverity = when (remote.estimatedSeverity.lowercase(Locale.US)) {
+            "critical" -> SeverityLevel.CRITICAL.name
+            "high" -> SeverityLevel.HIGH.name
+            "moderate" -> SeverityLevel.MODERATE.name
+            "low" -> SeverityLevel.LOW.name
+            "unknown" -> SeverityLevel.UNKNOWN.name
+            else -> local.estimatedSeverity
+        }
+        if (mappedResponseStatus != local.responseStatus || mappedSeverity != local.estimatedSeverity) {
+            incidentDao.update(
+                local.copy(
+                    responseStatus = mappedResponseStatus,
+                    estimatedSeverity = mappedSeverity
+                )
+            )
+        }
     }
 
     suspend fun deleteIncident(incidentId: String) = withContext(Dispatchers.IO) {

@@ -16,12 +16,15 @@ import com.example.data.repository.AuthRepository
 import com.example.data.repository.AuthResult
 import com.example.data.repository.GoogleSignInOutcome
 import com.example.data.repository.IncidentRepository
+import com.example.data.sync.StatusFetchResult
+import com.example.data.sync.SyncResult
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppPreferencesState
 import com.example.domain.model.ConfirmationStatus
 import com.example.domain.model.DetectionThresholds
 import com.example.domain.model.PendingAccidentAlert
 import com.example.domain.model.SpeedUnit
+import com.example.domain.model.SyncStatus
 import com.example.domain.model.ThemeMode
 import com.example.service.MonitoringRuntime
 import com.example.service.MonitoringState
@@ -477,13 +480,28 @@ class ResQViewModel(
                 hazardInfo = hazardInfo
             )
             if (saved != null) {
+                val synced = saved.syncStatus == SyncStatus.SYNCED_BACKEND_ACK.name
+                val title = if (synced) {
+                    "Manual SOS Sent to Portal"
+                } else {
+                    "Manual SOS Queued Locally"
+                }
+                val message = if (synced) {
+                    "Incident ${saved.incidentId} uploaded to Supabase responder database."
+                } else {
+                    "Incident ${saved.incidentId} saved on device — pending Supabase sync."
+                }
                 NotificationHelper.showIncidentSavedNotification(
                     context = appContext,
                     incidentId = saved.incidentId,
-                    title = "Manual SOS Queued Locally",
-                    message = "Incident ${saved.incidentId} saved on device — pending backend sync."
+                    title = title,
+                    message = message
                 )
-                _feedbackMessage.value = "Manual SOS stored locally (${saved.incidentId})."
+                _feedbackMessage.value = if (synced) {
+                    "Manual SOS sent to Supabase responder portal (${saved.incidentId})."
+                } else {
+                    "Manual SOS stored locally — pending Supabase sync (${saved.incidentId})."
+                }
                 onCreated(saved.incidentId)
             }
         }
@@ -510,18 +528,95 @@ class ResQViewModel(
                 isTestEvent = alert.isTestEvent
             )
             if (saved != null) {
-                val title = if (status == ConfirmationStatus.SAFE) {
-                    "Marked Safe — Recorded Locally"
-                } else {
-                    "Incident Queued Locally (${saved.incidentId})"
+                val synced = saved.syncStatus == SyncStatus.SYNCED_BACKEND_ACK.name
+                val title = when {
+                    status == ConfirmationStatus.SAFE -> "Marked Safe — Recorded Locally"
+                    synced -> "Incident Sent to Portal (${saved.incidentId})"
+                    else -> "Incident Queued Locally (${saved.incidentId})"
                 }
-                val msg = if (status == ConfirmationStatus.SAFE) {
-                    "Event ${saved.incidentId} dismissed safe and logged in history."
-                } else {
-                    "Stored locally — pending backend sync (no FastAPI server connected)."
+                val msg = when {
+                    status == ConfirmationStatus.SAFE -> "Event ${saved.incidentId} dismissed safe and logged in history."
+                    synced -> "Uploaded to Supabase responder database."
+                    else -> "Stored locally — pending Supabase sync."
                 }
                 NotificationHelper.showIncidentSavedNotification(appContext, saved.incidentId, title, msg)
+                if (status != ConfirmationStatus.SAFE) {
+                    _feedbackMessage.value = if (synced) {
+                        "Incident ${saved.incidentId} sent to Supabase responder portal."
+                    } else {
+                        "Incident ${saved.incidentId} saved locally — pending Supabase sync."
+                    }
+                }
                 onSaved(saved.incidentId)
+            }
+        }
+    }
+
+    fun retrySyncIncident(incidentId: String) {
+        viewModelScope.launch {
+            when (val result = incidentRepository.retrySyncIncident(incidentId)) {
+                is SyncResult.Acknowledged -> {
+                    _feedbackMessage.value = "Synced $incidentId to Supabase responder portal."
+                }
+                is SyncResult.QueuedLocally -> {
+                    _feedbackMessage.value = result.message
+                }
+                is SyncResult.Failed -> {
+                    _feedbackMessage.value = result.reason
+                }
+            }
+        }
+    }
+
+    fun syncAllPendingIncidents() {
+        viewModelScope.launch {
+            val (synced, failed, firstError) = incidentRepository.syncAllPendingIncidents()
+            _feedbackMessage.value = when {
+                synced == 0 && failed == 0 -> "No pending incidents to sync."
+                failed == 0 -> "Synced $synced incident(s) to Supabase responder portal."
+                synced == 0 -> firstError ?: "Failed to sync $failed incident(s). Check network or Supabase RLS policies."
+                else -> "Synced $synced incident(s); $failed failed: ${firstError ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun refreshIncidentStatus(incidentId: String, silent: Boolean = false) {
+        viewModelScope.launch {
+            when (val result = incidentRepository.refreshIncidentStatusFromPortal(incidentId)) {
+                is StatusFetchResult.Success -> {
+                    if (!silent) {
+                        val remote = result.statuses.firstOrNull { it.incidentId == incidentId }
+                        _feedbackMessage.value = if (remote != null) {
+                            "Portal status: ${remote.overallStatus} (severity: ${remote.estimatedSeverity})."
+                        } else {
+                            "Not returned by Supabase (check SELECT RLS policy on incidents)."
+                        }
+                    }
+                }
+                is StatusFetchResult.Skipped -> {
+                    if (!silent) _feedbackMessage.value = result.reason
+                }
+                is StatusFetchResult.Failed -> {
+                    if (!silent) _feedbackMessage.value = result.reason
+                }
+            }
+        }
+    }
+
+    fun refreshAllIncidentStatuses(silent: Boolean = false) {
+        viewModelScope.launch {
+            when (val result = incidentRepository.refreshAllSyncedIncidents()) {
+                is StatusFetchResult.Success -> {
+                    if (!silent) {
+                        _feedbackMessage.value = "Checked ${result.statuses.size} incident(s) on Supabase portal."
+                    }
+                }
+                is StatusFetchResult.Skipped -> {
+                    if (!silent) _feedbackMessage.value = result.reason
+                }
+                is StatusFetchResult.Failed -> {
+                    if (!silent) _feedbackMessage.value = result.reason
+                }
             }
         }
     }

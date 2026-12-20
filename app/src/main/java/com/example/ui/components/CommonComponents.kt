@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.ActivityClassification
 import com.example.domain.model.ConfirmationStatus
+import com.example.domain.model.ResponseStatus
 import com.example.domain.model.SensorAvailability
 import com.example.domain.model.SeverityLevel
 import com.example.domain.model.SyncStatus
@@ -154,7 +155,40 @@ fun SyncStatusBadge(syncStatusName: String, modifier: Modifier = Modifier) {
             safety.safeContainer,
             safety.onSafeContainer,
             Icons.Outlined.CheckCircle,
-            "Backend Acknowledged"
+            "Synced to Supabase"
+        )
+    }
+    StatusBadge(text = text, containerColor = bg, contentColor = fg, icon = icon, modifier = modifier)
+}
+
+@Composable
+fun PortalResponseBadge(
+    syncStatusName: String,
+    responseStatusName: String,
+    confirmationStatusName: String,
+    modifier: Modifier = Modifier
+) {
+    if (syncStatusName != SyncStatus.SYNCED_BACKEND_ACK.name) return
+    val safety = ResQTheme.safetyColors
+    val isSafeDismissed = confirmationStatusName == ConfirmationStatus.SAFE.name
+    val (bg, fg, icon, text) = when {
+        responseStatusName == ResponseStatus.RESOLVED.name -> Quadruple(
+            safety.safeContainer,
+            safety.onSafeContainer,
+            Icons.Outlined.CheckCircle,
+            "Portal: Resolved"
+        )
+        responseStatusName == ResponseStatus.DISMISSED_SAFE.name && !isSafeDismissed -> Quadruple(
+            safety.unknownContainer,
+            safety.onUnknownContainer,
+            Icons.Outlined.Info,
+            "Portal: Cancelled"
+        )
+        else -> Quadruple(
+            safety.warningContainer,
+            safety.onWarningContainer,
+            Icons.Outlined.HourglassTop,
+            "Portal: Active"
         )
     }
     StatusBadge(text = text, containerColor = bg, contentColor = fg, icon = icon, modifier = modifier)
@@ -391,25 +425,51 @@ fun IncidentLifecycleTimeline(
     detectedAtMs: Long,
     queuedAtMs: Long?,
     confirmationStatusName: String,
+    syncStatusName: String = "",
+    responseStatusName: String = "",
     modifier: Modifier = Modifier
 ) {
     val safety = ResQTheme.safetyColors
     val isSafeDismissed = confirmationStatusName == ConfirmationStatus.SAFE.name
-    val steps = if (isSafeDismissed) {
-        listOf(
+    val isSyncedToSupabase = syncStatusName == SyncStatus.SYNCED_BACKEND_ACK.name
+    val isPortalResolved = isSyncedToSupabase && responseStatusName == ResponseStatus.RESOLVED.name
+    val isPortalCancelled = isSyncedToSupabase && !isSafeDismissed && responseStatusName == ResponseStatus.DISMISSED_SAFE.name
+    val steps = when {
+        isSafeDismissed -> listOf(
             TimelineStep("1. Accident detected", formatTimestamp(detectedAtMs), TimelineStepState.COMPLETED),
             TimelineStep("2. Occupant confirmed safe", "Event recorded locally; no emergency alert queued.", TimelineStepState.COMPLETED)
         )
-    } else {
-        listOf(
+        isPortalCancelled -> listOf(
             TimelineStep("1. Accident detected", formatTimestamp(detectedAtMs), TimelineStepState.COMPLETED),
             TimelineStep("2. Incident queued locally", queuedAtMs?.let { formatTimestamp(it) } ?: "Queued on device", TimelineStepState.COMPLETED),
-            TimelineStep("3. Received by backend", "Pending — no FastAPI server connected", TimelineStepState.PENDING_LOCAL),
-            TimelineStep("4. Emergency resources being assessed", "Not Available (local-only mode)", TimelineStepState.UNKNOWN_REMOTE),
+            TimelineStep("3. Received by backend", "Synced to Supabase responder database", TimelineStepState.COMPLETED),
+            TimelineStep("4. Incident cancelled", "Cancelled on responder web portal", TimelineStepState.COMPLETED)
+        )
+        else -> listOf(
+            TimelineStep("1. Accident detected", formatTimestamp(detectedAtMs), TimelineStepState.COMPLETED),
+            TimelineStep("2. Incident queued locally", queuedAtMs?.let { formatTimestamp(it) } ?: "Queued on device", TimelineStepState.COMPLETED),
+            TimelineStep(
+                "3. Received by backend",
+                if (isSyncedToSupabase) "Synced to Supabase responder database" else "Pending upload to Supabase",
+                if (isSyncedToSupabase) TimelineStepState.COMPLETED else TimelineStepState.PENDING_LOCAL
+            ),
+            TimelineStep(
+                "4. Emergency resources being assessed",
+                when {
+                    isPortalResolved -> "Completed on responder web portal"
+                    isSyncedToSupabase -> "Active on responder web portal"
+                    else -> "Not Available (pending sync)"
+                },
+                if (isPortalResolved) TimelineStepState.COMPLETED else TimelineStepState.UNKNOWN_REMOTE
+            ),
             TimelineStep("5. Responder assigned", "Unknown / Not Available", TimelineStepState.UNKNOWN_REMOTE),
             TimelineStep("6. Emergency response dispatched", "Not Available", TimelineStepState.UNKNOWN_REMOTE),
             TimelineStep("7. Hospital coordination", "Not Available", TimelineStepState.UNKNOWN_REMOTE),
-            TimelineStep("8. Incident resolved", "Open (local record)", TimelineStepState.UNKNOWN_REMOTE)
+            TimelineStep(
+                "8. Incident resolved",
+                if (isPortalResolved) "Resolved on responder web portal" else "Open (active on portal)",
+                if (isPortalResolved) TimelineStepState.COMPLETED else TimelineStepState.UNKNOWN_REMOTE
+            )
         )
     }
 
