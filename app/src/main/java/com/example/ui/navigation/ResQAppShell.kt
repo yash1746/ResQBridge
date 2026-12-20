@@ -62,6 +62,7 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.IncidentDetailScreen
 import com.example.ui.screens.IncidentsScreen
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.screens.LanguageOnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.viewmodel.ResQViewModel
@@ -102,6 +103,7 @@ fun ResQAppShell(
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val futureFastApiUrl by viewModel.futureFastApiUrl.collectAsStateWithLifecycle()
     val appPreferences by viewModel.appPreferences.collectAsStateWithLifecycle()
+    val languageSelectedUserIds by viewModel.languageSelectedUserIds.collectAsStateWithLifecycle()
     val monitoringState by viewModel.monitoringState.collectAsStateWithLifecycle()
     val pendingAlert by viewModel.pendingAlert.collectAsStateWithLifecycle()
     val authUiState by viewModel.authUiState.collectAsStateWithLifecycle()
@@ -196,6 +198,41 @@ fun ResQAppShell(
                         onClearError = viewModel::clearAuthError
                     )
                 }
+            }
+        }
+        return
+    }
+
+    // Wait briefly until DataStore emits so returning users never see a language-picker flash
+    val promptedUsers = languageSelectedUserIds
+    if (promptedUsers == null) {
+        Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            )
+        }
+        return
+    }
+
+    val signedInUserId = activeUserId ?: return
+    if (signedInUserId !in promptedUsers) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets.safeDrawing
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                LanguageOnboardingScreen(
+                    currentLanguage = appPreferences.language,
+                    userName = currentUser?.fullName,
+                    onPreviewLanguage = viewModel::setLanguage,
+                    onContinue = viewModel::confirmFirstTimeLanguage
+                )
             }
         }
         return

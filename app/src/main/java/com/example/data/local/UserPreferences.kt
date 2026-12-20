@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppPreferencesState
@@ -36,6 +37,7 @@ class UserPreferences(private val context: Context) {
         val SPEED_UNIT = stringPreferencesKey("speed_unit")
         val ALERT_VIBRATION = booleanPreferencesKey("alert_vibration")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val LANGUAGE_SELECTED_USERS = stringSetPreferencesKey("language_selected_users")
     }
 
     val activeUserId: Flow<String?> = context.resQDataStore.data.map { prefs ->
@@ -54,6 +56,10 @@ class UserPreferences(private val context: Context) {
             alertVibrationEnabled = prefs[Keys.ALERT_VIBRATION] ?: true,
             keepScreenOnWhileMonitoring = prefs[Keys.KEEP_SCREEN_ON] ?: false
         )
+    }
+
+    val languageSelectedUserIds: Flow<Set<String>> = context.resQDataStore.data.map { prefs ->
+        prefs[Keys.LANGUAGE_SELECTED_USERS].orEmpty()
     }
 
     val thresholds: Flow<DetectionThresholds> = context.resQDataStore.data.map { prefs ->
@@ -93,6 +99,14 @@ class UserPreferences(private val context: Context) {
     suspend fun setLanguage(language: AppLanguage) {
         context.resQDataStore.edit { prefs ->
             prefs[Keys.APP_LANGUAGE] = language.code
+        }
+    }
+
+    suspend fun markLanguageSelectedForUser(userId: String, language: AppLanguage) {
+        context.resQDataStore.edit { prefs ->
+            prefs[Keys.APP_LANGUAGE] = language.code
+            val updated = prefs[Keys.LANGUAGE_SELECTED_USERS].orEmpty() + userId
+            prefs[Keys.LANGUAGE_SELECTED_USERS] = updated
         }
     }
 

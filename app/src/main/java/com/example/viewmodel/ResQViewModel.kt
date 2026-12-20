@@ -93,6 +93,9 @@ class ResQViewModel(
     val appPreferences: StateFlow<AppPreferencesState> = preferences.appPreferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferencesState())
 
+    val languageSelectedUserIds: StateFlow<Set<String>?> = preferences.languageSelectedUserIds
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     val monitoringState: StateFlow<MonitoringState> = monitoringRuntime.state
     val pendingAlert: StateFlow<PendingAccidentAlert?> = monitoringRuntime.pendingAlert
 
@@ -323,6 +326,13 @@ class ResQViewModel(
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
             preferences.setLanguage(language)
+        }
+    }
+
+    fun confirmFirstTimeLanguage(language: AppLanguage) {
+        val userId = activeUserId.value ?: return
+        viewModelScope.launch {
+            preferences.markLanguageSelectedForUser(userId, language)
         }
     }
 
